@@ -7,11 +7,12 @@ import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../compo
 import { TestReviewSection } from '../../components/ui/TestReviewSection';
 import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
-import { findSubjectGroupByParam, resolveCanonicalSubjectDefinition } from '../../lib/syllabusHierarchy';
+import { findSubjectGroupByParam, formatSubjectDisplayTitle } from '../../lib/syllabusHierarchy';
 import {
   fetchPublishedCollection,
   fetchStudentOwned,
   saveTopicProgress,
+  subscribePublishedCollection,
   toggleBookmark,
 } from '../../services/firestoreService';
 import {
@@ -119,8 +120,8 @@ export function StudentTopicDetailPage() {
 
   const [topic, setTopic] = useState<Topic | null>(null);
   const [chapter, setChapter] = useState<Chapter | null>(null);
-  const [subjectTitle, setSubjectTitle] = useState<string>('Subject');
-  const [resolvedSubject, setResolvedSubject] = useState<Subject | null>(null);
+  const [unit, setUnit] = useState<Unit | null>(null);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
   const [topicTests, setTopicTests] = useState<TestPaper[]>([]);
   const [pastAttempts, setPastAttempts] = useState<TestAttempt[]>([]);
@@ -184,7 +185,8 @@ export function StudentTopicDetailPage() {
 
       if (!foundTopic) {
         setChapter(null);
-        setResolvedSubject(null);
+        setUnit(null);
+        setSubjects(allSubjects);
         setMaterials([]);
         setTopicTests([]);
         setPastAttempts([]);
@@ -200,22 +202,8 @@ export function StudentTopicDetailPage() {
         (foundTopic.unitId && allUnits.find((item) => item.id === foundTopic.unitId)) ||
         (foundChapter?.unitId && allUnits.find((item) => item.id === foundChapter.unitId)) ||
         null;
-
-      const groupFromRoute = subjectId ? findSubjectGroupByParam(allSubjects, subjectId) : null;
-      const directSubject =
-        allSubjects.find((item) => item.id === foundTopic.subjectId) ||
-        (foundChapter?.subjectId
-          ? allSubjects.find((item) => item.id === foundChapter.subjectId)
-          : undefined) ||
-        (foundUnit?.subjectId ? allSubjects.find((item) => item.id === foundUnit.subjectId) : undefined) ||
-        groupFromRoute?.primarySubject ||
-        null;
-      setResolvedSubject(directSubject);
-
-      const canonicalFromDirect = directSubject
-        ? resolveCanonicalSubjectDefinition(directSubject.title)?.title || directSubject.title
-        : null;
-      setSubjectTitle(groupFromRoute?.title || canonicalFromDirect || 'Subject');
+      setUnit(foundUnit);
+      setSubjects(allSubjects);
 
       const topicMaterials = allMaterials
         .filter((item) => item.topicId === foundTopic.id)
@@ -242,7 +230,7 @@ export function StudentTopicDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [firebaseUser?.uid, subjectId, topicId]);
+  }, [firebaseUser?.uid, topicId]);
 
   useEffect(() => {
     void loadTopicData();
@@ -251,6 +239,39 @@ export function StudentTopicDetailPage() {
     setAssessmentResult(null);
     setAssessmentError(null);
   }, [loadTopicData]);
+
+  useEffect(() => {
+    if (!firebaseUser) return undefined;
+    const unsubscribeSubjects = subscribePublishedCollection<Subject>('subjects', (allSubjects) => {
+      setSubjects(allSubjects);
+    });
+    return () => {
+      unsubscribeSubjects();
+    };
+  }, [firebaseUser]);
+
+  const groupFromRoute = useMemo(
+    () => (subjectId ? findSubjectGroupByParam(subjects, subjectId, courseId) : null),
+    [courseId, subjectId, subjects]
+  );
+
+  const resolvedSubject = useMemo(() => {
+    if (!topic) return groupFromRoute?.primarySubject ?? null;
+    return (
+      subjects.find((item) => item.id === topic.subjectId) ||
+      (chapter?.subjectId ? subjects.find((item) => item.id === chapter.subjectId) : undefined) ||
+      (unit?.subjectId ? subjects.find((item) => item.id === unit.subjectId) : undefined) ||
+      groupFromRoute?.primarySubject ||
+      null
+    );
+  }, [chapter?.subjectId, groupFromRoute?.primarySubject, subjects, topic, unit?.subjectId]);
+
+  const subjectTitle = useMemo(() => {
+    if (resolvedSubject) {
+      return formatSubjectDisplayTitle(resolvedSubject.title) || resolvedSubject.title;
+    }
+    return groupFromRoute?.title || 'Subject';
+  }, [groupFromRoute?.title, resolvedSubject]);
 
   useEffect(() => {
     let cancelled = false;

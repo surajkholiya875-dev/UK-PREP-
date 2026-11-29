@@ -8,6 +8,7 @@ import { useAuth } from '../../context/AuthContext';
 import {
   fetchPublishedCollection,
   fetchStudentOwned,
+  subscribePublishedCollection,
   toggleBookmark,
 } from '../../services/firestoreService';
 import { Bookmark, QuestionType, Subject, Topic } from '../../types/academic';
@@ -85,6 +86,13 @@ export function PracticeQuestionsPage() {
 
   useEffect(() => {
     void loadPractice();
+    if (!firebaseUser) return undefined;
+    const unsubscribeSubjects = subscribePublishedCollection<Subject>('subjects', (subjs) => {
+      setSubjects(subjs);
+    });
+    return () => {
+      unsubscribeSubjects();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firebaseUser?.uid, topicFilter]);
 

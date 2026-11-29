@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -188,6 +189,29 @@ export async function fetchPublishedCollection<T>(
       handleFirestoreError(innerError, OperationType.LIST, collectionName);
     }
   }
+}
+
+export function subscribePublishedCollection<T>(
+  collectionName: string,
+  onData: (items: T[]) => void,
+  onError?: (error: Error) => void
+): () => void {
+  const q = query(collection(db, collectionName), where('isPublished', '==', true));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(mapSnapshotDocs<T>(snap.docs));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, collectionName);
+      } catch (wrapped) {
+        if (onError) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    }
+  );
 }
 
 // ---------------------------------------------------------------------------

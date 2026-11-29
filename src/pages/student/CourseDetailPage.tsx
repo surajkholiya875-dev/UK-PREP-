@@ -11,6 +11,7 @@ import {
   enrollInCourse,
   fetchPublishedCollection,
   fetchStudentOwned,
+  subscribePublishedCollection,
 } from '../../services/firestoreService';
 import { Chapter, Course, Enrollment, Examination, Subject, Topic, Unit } from '../../types/academic';
 
@@ -61,6 +62,13 @@ export function CourseDetailPage() {
 
   useEffect(() => {
     void loadDetail();
+    if (!firebaseUser || !courseId) return undefined;
+    const unsubscribeSubjects = subscribePublishedCollection<Subject>('subjects', (subjs) => {
+      setSubjects([...subjs].sort((a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder)));
+    });
+    return () => {
+      unsubscribeSubjects();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseId, firebaseUser?.uid]);
 

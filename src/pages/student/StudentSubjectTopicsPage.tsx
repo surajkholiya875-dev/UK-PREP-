@@ -11,7 +11,10 @@ import {
   OrderedTopicEntry,
   resolveOrderedTopicsForSubjectIds,
 } from '../../lib/syllabusHierarchy';
-import { fetchPublishedCollection } from '../../services/firestoreService';
+import {
+  fetchPublishedCollection,
+  subscribePublishedCollection,
+} from '../../services/firestoreService';
 import { Chapter, Course, StudyMaterial, Subject, Topic, Unit } from '../../types/academic';
 
 type TopicSortOption = 'recommended' | 'az';
@@ -32,10 +35,10 @@ export function StudentSubjectTopicsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [courseTitle, setCourseTitle] = useState<string | null>(null);
-  const [subjectTitle, setSubjectTitle] = useState<string | null>(null);
-  const [subjectDescription, setSubjectDescription] = useState<string>('');
-  const [routeKey, setRouteKey] = useState<string>('');
-  const [orderedTopics, setOrderedTopics] = useState<OrderedTopicEntry[]>([]);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [units, setUnits] = useState<Unit[]>([]);
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [topics, setTopics] = useState<Topic[]>([]);
   const [materialCountByTopic, setMaterialCountByTopic] = useState<Record<string, number>>({});
   const [sortBy, setSortBy] = useState<TopicSortOption>('recommended');
 
@@ -64,34 +67,16 @@ export function StudentSubjectTopicsPage() {
         setCourseTitle(null);
       }
 
-      const matchedGroup = findSubjectGroupByParam(allSubjects, subjectId);
-      if (!matchedGroup) {
-        setSubjectTitle(null);
-        setSubjectDescription('');
-        setRouteKey(subjectId);
-        setOrderedTopics([]);
-        setMaterialCountByTopic({});
-        return;
-      }
-
-      setSubjectTitle(matchedGroup.title);
-      setSubjectDescription(matchedGroup.primarySubject.description ?? '');
-      setRouteKey(matchedGroup.routeKey);
-
-      const subjectIds = new Set(matchedGroup.memberSubjects.map((item) => item.id));
-      const resolved = resolveOrderedTopicsForSubjectIds({
-        subjectIds,
-        allUnits,
-        allChapters,
-        allTopics,
-      });
+      setSubjects(allSubjects);
+      setUnits(allUnits);
+      setChapters(allChapters);
+      setTopics(allTopics);
 
       const counts: Record<string, number> = {};
       for (const material of allMaterials) {
         counts[material.topicId] = (counts[material.topicId] ?? 0) + 1;
       }
       setMaterialCountByTopic(counts);
-      setOrderedTopics(resolved);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load this subject.');
     } finally {
@@ -101,7 +86,34 @@ export function StudentSubjectTopicsPage() {
 
   useEffect(() => {
     void loadSubjectTopics();
-  }, [loadSubjectTopics]);
+    if (!firebaseUser || !subjectId) return undefined;
+    const unsubscribeSubjects = subscribePublishedCollection<Subject>('subjects', (allSubjects) => {
+      setSubjects(allSubjects);
+    });
+    return () => {
+      unsubscribeSubjects();
+    };
+  }, [firebaseUser, loadSubjectTopics, subjectId]);
+
+  const matchedGroup = useMemo(() => {
+    if (!subjectId) return null;
+    return findSubjectGroupByParam(subjects, subjectId, courseId);
+  }, [courseId, subjectId, subjects]);
+
+  const subjectTitle = matchedGroup?.title ?? null;
+  const subjectDescription = matchedGroup?.primarySubject.description ?? '';
+  const routeKey = matchedGroup?.routeKey ?? subjectId ?? '';
+
+  const orderedTopics = useMemo<OrderedTopicEntry[]>(() => {
+    if (!matchedGroup) return [];
+    const subjectIds = new Set(matchedGroup.memberSubjects.map((item) => item.id));
+    return resolveOrderedTopicsForSubjectIds({
+      subjectIds,
+      allUnits: units,
+      allChapters: chapters,
+      allTopics: topics,
+    });
+  }, [chapters, matchedGroup, topics, units]);
 
   const chapterGroups = useMemo<ChapterGroup[]>(() => {
     const groups: ChapterGroup[] = [];

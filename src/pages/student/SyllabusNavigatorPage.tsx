@@ -5,7 +5,10 @@ import { ErrorState, LoadingState } from '../../components/ui/StateBlocks';
 import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
 import { safeSortOrder } from '../../lib/syllabusHierarchy';
-import { fetchPublishedCollection } from '../../services/firestoreService';
+import {
+  fetchPublishedCollection,
+  subscribePublishedCollection,
+} from '../../services/firestoreService';
 import { Chapter, Subject, Topic, Unit } from '../../types/academic';
 
 export function SyllabusNavigatorPage() {
@@ -53,6 +56,20 @@ export function SyllabusNavigatorPage() {
 
   useEffect(() => {
     void loadSyllabus();
+    if (!firebaseUser) return undefined;
+    const unsubscribeSubjects = subscribePublishedCollection<Subject>(
+      'subjects',
+      (publishedSubjects) => {
+        setSubjects(
+          [...publishedSubjects].sort(
+            (a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder)
+          )
+        );
+      }
+    );
+    return () => {
+      unsubscribeSubjects();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firebaseUser?.uid]);
 

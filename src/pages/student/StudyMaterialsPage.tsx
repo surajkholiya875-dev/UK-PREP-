@@ -5,7 +5,13 @@ import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
-import { fetchPublishedCollection, fetchStudentOwned, saveTopicProgress, toggleBookmark } from '../../services/firestoreService';
+import {
+  fetchPublishedCollection,
+  fetchStudentOwned,
+  saveTopicProgress,
+  subscribePublishedCollection,
+  toggleBookmark,
+} from '../../services/firestoreService';
 import { Bookmark, Chapter, StudyMaterial, Subject, Topic, Unit } from '../../types/academic';
 
 interface PracticeQuestion {
@@ -65,7 +71,17 @@ export function StudyMaterialsPage() {
     } finally { setLoading(false); }
   };
 
-  useEffect(() => { void loadLibrary(); }, [firebaseUser?.uid]);
+  useEffect(() => {
+    void loadLibrary();
+    if (!firebaseUser) return undefined;
+    const unsubscribeSubjects = subscribePublishedCollection<Subject>('subjects', (subjs) => {
+      setSubjects(subjs);
+    });
+    return () => {
+      unsubscribeSubjects();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firebaseUser?.uid]);
 
   const visibleTopics = useMemo(() => {
     const term = search.trim().toLowerCase();

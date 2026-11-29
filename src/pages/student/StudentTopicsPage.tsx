@@ -7,10 +7,14 @@ import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
 import {
   compareNaturalText,
+  formatSubjectDisplayTitle,
   resolveCanonicalSubjectDefinition,
   safeSortOrder,
 } from '../../lib/syllabusHierarchy';
-import { fetchPublishedCollection } from '../../services/firestoreService';
+import {
+  fetchPublishedCollection,
+  subscribePublishedCollection,
+} from '../../services/firestoreService';
 import { Chapter, Course, Subject, Topic, Unit } from '../../types/academic';
 
 type TopicsPageSortOption = 'recommended' | 'az';
@@ -55,6 +59,14 @@ export function StudentTopicsPage() {
 
   useEffect(() => {
     void load();
+    if (!firebaseUser) return undefined;
+    const unsubscribeSubjects = subscribePublishedCollection<Subject>('subjects', (sub) => {
+      setSubjects(sub);
+    });
+    return () => {
+      unsubscribeSubjects();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firebaseUser?.uid]);
 
   const unitById = useMemo(() => new Map(units.map((u) => [u.id, u])), [units]);
@@ -177,7 +189,7 @@ export function StudentTopicsPage() {
                 ? courseById.get(subject.courseId)
                 : courseById.get(topic.courseId);
               const subjectLabel = subject
-                ? resolveCanonicalSubjectDefinition(subject.title)?.title || subject.title
+                ? formatSubjectDisplayTitle(subject.title) || subject.title
                 : 'Subject';
               const showChapter =
                 Boolean(chapter?.title) &&

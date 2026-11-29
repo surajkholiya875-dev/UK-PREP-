@@ -344,13 +344,12 @@ export function buildCanonicalSubjectGroups(subjects: Subject[]): CanonicalSubje
         return safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder) || compareNaturalText(a.title, b.title);
       });
       const primarySubject = sortedMembers[0];
-      const useDirectId =
-        sortedMembers.length === 1 &&
-        normalizeTextKey(primarySubject.title) === normalizeTextKey(bucket.title);
+      const displayTitle =
+        formatSubjectDisplayTitle(primarySubject.title) || primarySubject.title || bucket.title;
       return {
-        routeKey: useDirectId ? primarySubject.id : bucket.slug,
+        routeKey: sortedMembers.length === 1 ? primarySubject.id : bucket.slug,
         slug: bucket.slug,
-        title: bucket.title,
+        title: displayTitle,
         sortOrder: bucket.sortOrder,
         primarySubject,
         memberSubjects: sortedMembers,
@@ -365,21 +364,29 @@ export function buildCanonicalSubjectGroups(subjects: Subject[]): CanonicalSubje
 
 export function findSubjectGroupByParam(
   subjects: Subject[],
-  subjectParam: string
+  subjectParam: string,
+  courseId?: string
 ): CanonicalSubjectGroup | null {
   const groups = buildCanonicalSubjectGroups(subjects);
   const decodedParam = subjectParam.trim();
   const normalizedParam = normalizeTextKey(decodedParam);
 
-  return (
-    groups.find(
+  const matchesParam = (group: CanonicalSubjectGroup) =>
+    group.routeKey === decodedParam ||
+    group.slug === decodedParam ||
+    normalizeTextKey(group.slug) === normalizedParam ||
+    group.memberSubjects.some((member) => member.id === decodedParam);
+
+  if (courseId) {
+    const courseScopedMatch = groups.find(
       (group) =>
-        group.routeKey === decodedParam ||
-        group.slug === decodedParam ||
-        normalizeTextKey(group.slug) === normalizedParam ||
-        group.memberSubjects.some((member) => member.id === decodedParam)
-    ) ?? null
-  );
+        matchesParam(group) &&
+        group.memberSubjects.some((member) => member.courseId === courseId)
+    );
+    if (courseScopedMatch) return courseScopedMatch;
+  }
+
+  return groups.find(matchesParam) ?? null;
 }
 
 export interface OrderedTopicEntry {
@@ -522,8 +529,13 @@ export function buildSubjectConsolidationPlan(params: {
 
     const targetSubject = sorted[0];
     const sourceSubjects = sorted.slice(1);
-    const needsTargetRename =
-      normalizeTextKey(targetSubject.title) !== normalizeTextKey(def.title);
+    const targetKey = normalizeTextKey(targetSubject.title);
+    const isSubBranchTitle =
+      targetKey.includes(' of uttarakhand') ||
+      (def.slug !== 'uttarakhand-special' &&
+        def.slug !== 'uttarakhand-gk' &&
+        targetKey.startsWith('uttarakhand '));
+    const needsTargetRename = isSubBranchTitle && targetKey !== normalizeTextKey(def.title);
 
     if (sourceSubjects.length === 0 && !needsTargetRename) {
       continue;
