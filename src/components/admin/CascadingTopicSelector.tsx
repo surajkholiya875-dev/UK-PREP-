@@ -68,12 +68,12 @@ export function CascadingTopicSelector({
       setSubjectId(su);
       setUnitId(un?.id ?? '');
       setChapterId(ch?.id ?? '');
-    } else if (valueSubjectId !== undefined && valueSubjectId !== subjectId && !valueTopicId) {
+    } else if (!valueTopicId) {
       setSubjectId(valueSubjectId);
       setUnitId('');
       setChapterId('');
     }
-  }, [selectedTopic, valueTopicId, valueSubjectId, chapterMap, unitMap, subjectId]);
+  }, [selectedTopic, valueTopicId, valueSubjectId, chapterMap, unitMap]);
 
   const unitsForSubject = useMemo(() => {
     const list = subjectId ? units.filter((u) => u.subjectId === subjectId) : units;
@@ -267,6 +267,11 @@ export function CascadingTopicSelector({
               <option value="">{emptyTopicLabel}</option>
             ) : (
               topicsForSelection.length === 0 && <option value="">No topics found</option>
+            )}
+            {Boolean(valueTopicId) && !topicsForSelection.some((t) => t.id === valueTopicId) && (
+              <option value={valueTopicId}>
+                {selectedTopic ? selectedTopic.title : `Missing Topic (${valueTopicId})`}
+              </option>
             )}
             {topicsForSelection.map((t) => (
               <option key={t.id} value={t.id}>

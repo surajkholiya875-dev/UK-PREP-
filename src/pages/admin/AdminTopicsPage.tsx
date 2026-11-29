@@ -36,6 +36,7 @@ import {
   clampString,
   deleteAdminEntity,
   fetchAllAdminCollection,
+  formatFirestoreErrorMessage,
   generateSafeId,
   upsertAdminEntity,
 } from '../../services/firestoreService';
@@ -86,6 +87,7 @@ export function AdminTopicsPage() {
   const [subjectFilter, setSubjectFilter] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     chapterId: '',
@@ -798,7 +800,7 @@ export function AdminTopicsPage() {
     }));
   };
 
-  const resetForm = () => {
+  const resetForm = (clearFeedback = false) => {
     setEditingId(null);
     const fallbackChap = chaptersForSelectedSubject[0] ?? chapters[0];
     setForm({
@@ -808,13 +810,33 @@ export function AdminTopicsPage() {
       sortOrder: 1,
       isPublished: true,
     });
+    if (clearFeedback) {
+      setError(null);
+      setNotice(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !form.chapterId) return;
+    if (saving) return;
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
+    if (!form.chapterId) {
+      setError('Select a parent chapter before saving.');
+      return;
+    }
     const chap = chapterById.get(form.chapterId);
-    if (!chap) return;
+    if (!chap) {
+      setError('Selected parent chapter was not found. Choose a valid chapter and retry.');
+      return;
+    }
+    const trimmedTitle = clampString(form.title, 180);
+    if (trimmedTitle.length < 2) {
+      setError('Topic title must be at least 2 characters.');
+      return;
+    }
     const parentUnit = unitById.get(chap.unitId);
     const resolvedSubjectId = chap.subjectId || parentUnit?.subjectId || selectedSubjectId;
     const resolvedCourseId = chap.courseId || parentUnit?.courseId || '';
@@ -836,7 +858,7 @@ export function AdminTopicsPage() {
           unitId: chap.unitId,
           subjectId: resolvedSubjectId,
           courseId: resolvedCourseId,
-          title: clampString(form.title, 180),
+          title: trimmedTitle,
           syllabusNotes: clampString(form.syllabusNotes, 2500),
           sortOrder: Math.min(Math.max(0, Number(form.sortOrder) || 0), 10000),
           isPublished: form.isPublished,
@@ -883,13 +905,7 @@ export function AdminTopicsPage() {
         }
       }
 
-      setNotice(
-        isEdit
-          ? cascaded > 0
-            ? `Topic updated and ${cascaded} linked material/question record(s) re-associated.`
-            : 'Topic updated.'
-          : 'Topic created.'
-      );
+      await loadData();
       setEditingId(null);
       setForm((p) => ({
         ...p,
@@ -897,9 +913,15 @@ export function AdminTopicsPage() {
         syllabusNotes: '',
         sortOrder: (Number(p.sortOrder) || 0) + 1,
       }));
-      await loadData();
+      setNotice(
+        isEdit
+          ? cascaded > 0
+            ? `Topic "${trimmedTitle}" updated and ${cascaded} linked material/question record(s) re-associated.`
+            : `Topic "${trimmedTitle}" updated.`
+          : `Topic "${trimmedTitle}" created.`
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save topic.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to save topic.'));
     } finally {
       setSaving(false);
     }
@@ -1472,7 +1494,7 @@ export function AdminTopicsPage() {
               {editingId && (
                 <button
                   type="button"
-                  onClick={resetForm}
+                  onClick={() => resetForm(true)}
                   className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -1528,6 +1550,12 @@ export function AdminTopicsPage() {
                         onChange={(e) => setForm((p) => ({ ...p, chapterId: e.target.value }))}
                         className="w-full px-3 py-2 text-sm rounded-lg border border-edge-strong bg-field text-ink focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent"
                       >
+                        {Boolean(form.chapterId) &&
+                          !chaptersForSelectedSubject.some((c) => c.id === form.chapterId) && (
+                            <option value={form.chapterId}>
+                              Missing / Other Chapter ({chapterById.get(form.chapterId)?.title || form.chapterId})
+                            </option>
+                          )}
                         {chaptersForSelectedSubject.map((c) => {
                           const unit = unitById.get(c.unitId);
                           const subj = subjectById.get(c.subjectId || unit?.subjectId || '');
@@ -1706,21 +1734,37 @@ export function AdminTopicsPage() {
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
+                              disabled={deletingId === t.id}
                               onClick={async () => {
-                                await deleteAdminEntity('topics', t.id);
-                                setConfirmDeleteId(null);
-                                setNotice('Topic deleted.');
-                                if (editingId === t.id) resetForm();
-                                await loadData();
+                                setDeletingId(t.id);
+                                setError(null);
+                                setNotice(null);
+                                try {
+                                  await deleteAdminEntity('topics', t.id);
+                                  setConfirmDeleteId(null);
+                                  if (editingId === t.id) resetForm();
+                                  await loadData();
+                                  setNotice(`Topic "${t.title}" deleted.`);
+                                } catch (err) {
+                                  setError(
+                                    formatFirestoreErrorMessage(
+                                      err,
+                                      `Failed to delete topic "${t.title}".`
+                                    )
+                                  );
+                                } finally {
+                                  setDeletingId(null);
+                                }
                               }}
-                              className="px-2 py-1 text-[11px] font-semibold rounded bg-red-600 text-white hover:bg-red-700 transition-colors"
+                              className="px-2 py-1 text-[11px] font-semibold rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-60 transition-colors"
                             >
-                              Confirm
+                              {deletingId === t.id ? 'Deleting...' : 'Confirm'}
                             </button>
                             <button
                               type="button"
+                              disabled={deletingId === t.id}
                               onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1 text-[11px] font-medium rounded border border-edge-strong bg-subtle text-ink hover:bg-canvas transition-colors"
+                              className="px-2 py-1 text-[11px] font-medium rounded border border-edge-strong bg-subtle text-ink hover:bg-canvas disabled:opacity-60 transition-colors"
                             >
                               Cancel
                             </button>

@@ -12,6 +12,7 @@ import {
   clampString,
   deleteAdminEntity,
   fetchAllAdminCollection,
+  formatFirestoreErrorMessage,
   generateSafeId,
   upsertAdminEntity,
 } from '../../services/firestoreService';
@@ -37,6 +38,7 @@ export function AdminStudyMaterialsPage() {
     topicPath: string;
   } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
@@ -95,11 +97,11 @@ export function AdminStudyMaterialsPage() {
           (a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder) || compareNaturalText(a.title, b.title)
         )
       );
-      if (sortedTopics.length > 0 && !form.topicId) {
-        setForm((p) => ({ ...p, topicId: sortedTopics[0].id }));
+      if (sortedTopics.length > 0) {
+        setForm((p) => (p.topicId ? p : { ...p, topicId: sortedTopics[0].id }));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load study materials.');
+      setError(formatFirestoreErrorMessage(err, 'Unable to load study materials.'));
     } finally {
       setLoading(false);
     }
@@ -124,7 +126,7 @@ export function AdminStudyMaterialsPage() {
     return [s?.title, u?.title, c?.title, t.title].filter(Boolean).join(' / ');
   };
 
-  const resetForm = (preserveTopicId = true) => {
+  const resetForm = (preserveTopicId = true, clearFeedback = false) => {
     setEditingId(null);
     setForm((p) => ({
       topicId: preserveTopicId && p.topicId ? p.topicId : topics[0]?.id ?? '',
@@ -135,11 +137,19 @@ export function AdminStudyMaterialsPage() {
       estimatedMinutes: 20,
       isPublished: true,
     }));
+    if (clearFeedback) {
+      setError(null);
+      setNotice(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser) return;
+    if (saving) return;
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
     const topic = topics.find((t) => t.id === form.topicId);
     if (!topic) {
       setError('Select a valid parent topic before saving.');
@@ -187,11 +197,11 @@ export function AdminStudyMaterialsPage() {
         },
         isEdit
       );
-      setNotice(isEdit ? 'Study material updated.' : 'Study material saved.');
-      resetForm(true);
       await loadData();
+      resetForm(true);
+      setNotice(isEdit ? 'Study material updated.' : 'Study material saved.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save study material.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to save study material.'));
     } finally {
       setSaving(false);
     }
@@ -211,10 +221,10 @@ export function AdminStudyMaterialsPage() {
         { ...m, isPublished: nextPublish },
         true
       );
-      setNotice(`"${m.title}" ${nextPublish ? 'published to students' : 'moved to draft'}.`);
       await loadData();
+      setNotice(`"${m.title}" ${nextPublish ? 'published to students' : 'moved to draft'}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update publication status.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to update publication status.'));
     }
   };
 
@@ -321,7 +331,7 @@ export function AdminStudyMaterialsPage() {
               {editingId && (
                 <button
                   type="button"
-                  onClick={() => resetForm(true)}
+                  onClick={() => resetForm(true, true)}
                   className="text-xs text-ink-muted hover:text-ink inline-flex items-center gap-1"
                 >
                   <X className="w-3.5 h-3.5" /> Cancel
@@ -615,22 +625,38 @@ export function AdminStudyMaterialsPage() {
                         <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px]">
                           <button
                             type="button"
+                            disabled={deletingId === m.id}
                             onClick={async () => {
-                              await deleteAdminEntity('studyMaterials', m.id);
-                              setConfirmDeleteId(null);
-                              setNotice('Study material deleted.');
-                              if (editingId === m.id) resetForm(true);
-                              await loadData();
+                              setDeletingId(m.id);
+                              setError(null);
+                              setNotice(null);
+                              try {
+                                await deleteAdminEntity('studyMaterials', m.id);
+                                setConfirmDeleteId(null);
+                                if (editingId === m.id) resetForm(true);
+                                await loadData();
+                                setNotice('Study material deleted.');
+                              } catch (err) {
+                                setError(
+                                  formatFirestoreErrorMessage(
+                                    err,
+                                    `Failed to delete "${m.title}".`
+                                  )
+                                );
+                              } finally {
+                                setDeletingId(null);
+                              }
                             }}
-                            className="font-semibold text-red-600 dark:text-red-400 hover:underline"
+                            className="font-semibold text-red-600 dark:text-red-400 hover:underline disabled:opacity-60"
                           >
-                            Confirm
+                            {deletingId === m.id ? 'Deleting...' : 'Confirm'}
                           </button>
                           <span className="text-ink-faint">/</span>
                           <button
                             type="button"
+                            disabled={deletingId === m.id}
                             onClick={() => setConfirmDeleteId(null)}
-                            className="text-ink-muted hover:text-ink"
+                            className="text-ink-muted hover:text-ink disabled:opacity-60"
                           >
                             Cancel
                           </button>

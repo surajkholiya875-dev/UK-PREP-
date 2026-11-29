@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2, X } from 'lucide-react';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { ADMIN_NAV_ITEMS } from '../../config/navigation';
@@ -8,6 +8,7 @@ import {
   clampString,
   deleteAdminEntity,
   fetchAllAdminCollection,
+  formatFirestoreErrorMessage,
   generateSafeId,
   upsertAdminEntity,
 } from '../../services/firestoreService';
@@ -16,6 +17,9 @@ import { ExamCategory, Examination } from '../../types/academic';
 export function AdminExaminationsPage() {
   const { firebaseUser } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [items, setItems] = useState<Examination[]>([]);
@@ -38,7 +42,7 @@ export function AdminExaminationsPage() {
       const data = await fetchAllAdminCollection<Examination>('examinations');
       setItems(data.sort((a, b) => a.sortOrder - b.sortOrder));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load examinations.');
+      setError(formatFirestoreErrorMessage(err, 'Unable to load examinations.'));
     } finally {
       setLoading(false);
     }
@@ -48,7 +52,7 @@ export function AdminExaminationsPage() {
     void loadItems();
   }, []);
 
-  const resetForm = () => {
+  const resetForm = (clearFeedback = false) => {
     setEditingId(null);
     setForm({
       title: '',
@@ -59,36 +63,62 @@ export function AdminExaminationsPage() {
       sortOrder: items.length + 1,
       isPublished: true,
     });
+    if (clearFeedback) {
+      setError(null);
+      setNotice(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser) return;
+    if (saving) return;
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
+    const trimmedTitle = clampString(form.title, 160);
+    const trimmedCode = clampString(form.code, 40);
+    if (trimmedTitle.length < 2) {
+      setError('Examination title must be at least 2 characters.');
+      return;
+    }
+    if (trimmedCode.length < 2) {
+      setError('Examination code must be at least 2 characters.');
+      return;
+    }
+
+    const isEdit = Boolean(editingId);
+    const id = editingId || generateSafeId('exam');
+    const existingExam = isEdit ? items.find((item) => item.id === editingId) : undefined;
+
+    setSaving(true);
     setError(null);
     setNotice(null);
-    const id = editingId || generateSafeId('exam');
+
     try {
       await upsertAdminEntity<Examination>(
         'examinations',
         id,
         {
           id,
-          title: clampString(form.title, 160),
-          code: clampString(form.code, 40),
+          title: trimmedTitle,
+          code: trimmedCode,
           category: form.category,
           description: clampString(form.description, 2000),
           eligibilitySummary: clampString(form.eligibilitySummary, 1000),
-          sortOrder: Number(form.sortOrder) || 0,
+          sortOrder: Math.min(Math.max(0, Number(form.sortOrder) || 0), 10000),
           isPublished: form.isPublished,
-          createdBy: firebaseUser.uid,
+          createdBy: existingExam?.createdBy ?? firebaseUser.uid,
         },
-        Boolean(editingId)
+        isEdit
       );
-      setNotice(editingId ? 'Examination updated.' : 'Examination created.');
-      resetForm();
       await loadItems();
+      resetForm();
+      setNotice(isEdit ? `Examination "${trimmedTitle}" updated.` : `Examination "${trimmedTitle}" created.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save examination.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to save examination.'));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -103,15 +133,26 @@ export function AdminExaminationsPage() {
       sortOrder: exam.sortOrder,
       isPublished: exam.isPublished,
     });
+    setConfirmDeleteId(null);
+    setError(null);
+    setNotice(null);
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (exam: Examination) => {
+    if (deletingId) return;
+    setDeletingId(exam.id);
+    setError(null);
+    setNotice(null);
     try {
-      await deleteAdminEntity('examinations', id);
-      setNotice('Examination removed.');
+      await deleteAdminEntity('examinations', exam.id);
+      setConfirmDeleteId(null);
+      if (editingId === exam.id) resetForm();
       await loadItems();
+      setNotice(`Examination "${exam.title}" removed.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete examination.');
+      setError(formatFirestoreErrorMessage(err, `Failed to delete "${exam.title}".`));
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -125,9 +166,22 @@ export function AdminExaminationsPage() {
     >
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 bg-panel border border-edge rounded-xl p-6 shadow-sm h-fit">
-          <h2 className="text-base font-semibold text-ink mb-4">
-            {editingId ? 'Edit Examination' : 'Create Examination'}
-          </h2>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-base font-semibold text-ink">
+              {editingId ? 'Edit Examination' : 'Create Examination'}
+            </h2>
+            {editingId && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => resetForm(true)}
+                className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink disabled:opacity-60"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+            )}
+          </div>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label htmlFor="exam-title" className="block text-xs font-medium text-ink-muted mb-1">
@@ -227,16 +281,26 @@ export function AdminExaminationsPage() {
             <div className="flex items-center gap-2 pt-2">
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-accent text-accent-ink hover:bg-accent-hover transition-colors"
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-60 transition-colors"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{editingId ? 'Update Examination' : 'Create Examination'}</span>
+                {editingId ? <Pencil className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                <span>
+                  {saving
+                    ? editingId
+                      ? 'Updating Examination...'
+                      : 'Creating Examination...'
+                    : editingId
+                      ? 'Update Examination'
+                      : 'Create Examination'}
+                </span>
               </button>
               {editingId && (
                 <button
                   type="button"
-                  onClick={resetForm}
-                  className="px-3 py-2 text-xs font-medium rounded-lg border border-edge-strong bg-subtle text-ink hover:bg-canvas transition-colors"
+                  disabled={saving}
+                  onClick={() => resetForm(true)}
+                  className="px-3 py-2 text-xs font-medium rounded-lg border border-edge-strong bg-subtle text-ink hover:bg-canvas disabled:opacity-60 transition-colors"
                 >
                   Cancel
                 </button>
@@ -282,14 +346,36 @@ export function AdminExaminationsPage() {
                     >
                       <Pencil className="w-4 h-4" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(item.id)}
-                      aria-label={`Delete ${item.title}`}
-                      className="p-2 rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {confirmDeleteId === item.id ? (
+                      <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px]">
+                        <button
+                          type="button"
+                          disabled={deletingId === item.id}
+                          onClick={() => void handleDelete(item)}
+                          className="font-semibold text-red-600 dark:text-red-400 hover:underline disabled:opacity-60"
+                        >
+                          {deletingId === item.id ? 'Deleting...' : 'Confirm'}
+                        </button>
+                        <span className="text-ink-faint">/</span>
+                        <button
+                          type="button"
+                          disabled={deletingId === item.id}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="text-ink-muted hover:text-ink disabled:opacity-60"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(item.id)}
+                        aria-label={`Delete ${item.title}`}
+                        className="p-2 rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

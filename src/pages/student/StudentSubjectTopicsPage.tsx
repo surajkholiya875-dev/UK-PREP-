@@ -33,6 +33,7 @@ export function StudentSubjectTopicsPage() {
   const [error, setError] = useState<string | null>(null);
   const [courseTitle, setCourseTitle] = useState<string | null>(null);
   const [subjectTitle, setSubjectTitle] = useState<string | null>(null);
+  const [subjectDescription, setSubjectDescription] = useState<string>('');
   const [routeKey, setRouteKey] = useState<string>('');
   const [orderedTopics, setOrderedTopics] = useState<OrderedTopicEntry[]>([]);
   const [materialCountByTopic, setMaterialCountByTopic] = useState<Record<string, number>>({});
@@ -66,6 +67,7 @@ export function StudentSubjectTopicsPage() {
       const matchedGroup = findSubjectGroupByParam(allSubjects, subjectId);
       if (!matchedGroup) {
         setSubjectTitle(null);
+        setSubjectDescription('');
         setRouteKey(subjectId);
         setOrderedTopics([]);
         setMaterialCountByTopic({});
@@ -73,6 +75,7 @@ export function StudentSubjectTopicsPage() {
       }
 
       setSubjectTitle(matchedGroup.title);
+      setSubjectDescription(matchedGroup.primarySubject.description ?? '');
       setRouteKey(matchedGroup.routeKey);
 
       const subjectIds = new Set(matchedGroup.memberSubjects.map((item) => item.id));
@@ -213,7 +216,10 @@ export function StudentSubjectTopicsPage() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-lg font-semibold text-ink">{subjectTitle}</h2>
-              <p className="text-sm text-ink-muted">
+              {subjectDescription && (
+                <p className="mt-1 max-w-2xl text-sm text-ink-muted">{subjectDescription}</p>
+              )}
+              <p className="mt-1 text-sm text-ink-muted">
                 {chapterGroups.filter((g) => g.chapterTitle).length > 0
                   ? `${chapterGroups.filter((g) => g.chapterTitle).length} chapters · `
                   : ''}

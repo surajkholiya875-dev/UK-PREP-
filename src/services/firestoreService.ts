@@ -8,11 +8,13 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
 import {
+  auth,
   buildFirestoreErrorInfo,
   db,
   handleFirestoreError,
@@ -56,10 +58,97 @@ function mapSnapshotDocs<T>(
 ): T[] {
   return docs.map((d) => {
     const data = (d.data() ?? {}) as Record<string, unknown>;
-    const resolvedId =
-      typeof data.id === 'string' && data.id.trim().length > 0 ? data.id : d.id;
-    return { ...data, id: resolvedId } as T;
+    return { ...data, id: d.id } as T;
   });
+}
+
+function stripUndefinedFields(obj: Record<string, unknown>): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) {
+      cleaned[key] = value;
+    }
+  }
+  return cleaned;
+}
+
+function isValidFirestoreId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= BLUEPRINT_LIMITS.MAX_ID_LENGTH &&
+    /^[a-zA-Z0-9_-]+$/.test(value)
+  );
+}
+
+function isFirestoreTimestampValue(value: unknown): boolean {
+  if (value instanceof Timestamp) return true;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return (
+      typeof record.seconds === 'number' &&
+      typeof record.nanoseconds === 'number'
+    );
+  }
+  return false;
+}
+
+function getFirestoreErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : '';
+  }
+  return '';
+}
+
+async function updateWithLegacyRepairFallback(
+  collectionName: string,
+  id: string,
+  cleanPayload: Record<string, unknown>
+): Promise<void> {
+  const ref = doc(db, collectionName, id);
+  const updatePayload = { ...cleanPayload };
+  delete updatePayload.id;
+  delete updatePayload.createdBy;
+  delete updatePayload.createdAt;
+  updatePayload.updatedAt = serverTimestamp();
+
+  try {
+    await updateDoc(ref, updatePayload);
+  } catch (updateErr) {
+    const code = getFirestoreErrorCode(updateErr);
+    if (code === 'not-found') {
+      throw new Error(
+        `Cannot update "${id}" in ${collectionName} because the record no longer exists. Reload the page and try again.`
+      );
+    }
+    if (code === 'permission-denied') {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        throw new Error(
+          `Cannot update "${id}" in ${collectionName} because the record was not found.`
+        );
+      }
+      const existingData = (snap.data() ?? {}) as Record<string, unknown>;
+      const preservedCreatedBy = isValidFirestoreId(existingData.createdBy)
+        ? existingData.createdBy
+        : auth.currentUser?.uid ||
+          (isValidFirestoreId(cleanPayload.createdBy) ? cleanPayload.createdBy : '');
+      const preservedCreatedAt = isFirestoreTimestampValue(existingData.createdAt)
+        ? existingData.createdAt
+        : serverTimestamp();
+
+      await setDoc(ref, {
+        ...cleanPayload,
+        id,
+        createdBy: preservedCreatedBy,
+        createdAt: preservedCreatedAt,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+    throw updateErr;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -285,17 +374,14 @@ export async function upsertAdminEntity<T extends { id: string }>(
 ): Promise<void> {
   const path = `${collectionName}/${id}`;
   try {
-    const ref = doc(db, collectionName, id);
+    const cleanPayload = stripUndefinedFields(payload as Record<string, unknown>);
     if (isEdit) {
-      const updatePayload = { ...payload } as Record<string, unknown>;
-      delete updatePayload.id;
-      delete updatePayload.createdBy;
-      delete updatePayload.createdAt;
-      updatePayload.updatedAt = serverTimestamp();
-      await updateDoc(ref, updatePayload);
+      await updateWithLegacyRepairFallback(collectionName, id, cleanPayload);
     } else {
+      const ref = doc(db, collectionName, id);
       await setDoc(ref, {
-        ...payload,
+        ...cleanPayload,
+        id,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -370,17 +456,25 @@ export interface ResilientBatchResult {
 
 const RESILIENT_BATCH_CHUNK_SIZE = 50;
 
-function extractReadableFirestoreError(error: unknown): string {
+export function formatFirestoreErrorMessage(
+  error: unknown,
+  fallback = 'Firestore operation failed.'
+): string {
+  if (!error) return fallback;
   const raw = error instanceof Error ? error.message : String(error);
   try {
-    const parsed = JSON.parse(raw) as { error?: string; path?: string };
-    if (parsed && typeof parsed.error === 'string') {
-      return parsed.error;
+    const parsed = JSON.parse(raw) as { error?: string; path?: string; operationType?: string };
+    if (parsed && typeof parsed.error === 'string' && parsed.error.trim().length > 0) {
+      return parsed.path ? `${parsed.error} (${parsed.path})` : parsed.error;
     }
   } catch {
     // Plain error message
   }
-  return raw || 'Firestore write failed.';
+  return raw.trim() || fallback;
+}
+
+function extractReadableFirestoreError(error: unknown): string {
+  return formatFirestoreErrorMessage(error, 'Firestore write failed.');
 }
 
 /**
@@ -440,18 +534,15 @@ export async function resilientBatchUpsertAdminEntities(
         const path = `${op.collectionName}/${op.id}`;
         const ref = doc(db, op.collectionName, op.id);
         try {
+          const cleanPayload = stripUndefinedFields(op.payload as Record<string, unknown>);
           if (op.isEdit) {
-            const updatePayload = { ...op.payload } as Record<string, unknown>;
-            delete updatePayload.id;
-            delete updatePayload.createdBy;
-            delete updatePayload.createdAt;
-            updatePayload.updatedAt = serverTimestamp();
-            await updateDoc(ref, updatePayload);
+            await updateWithLegacyRepairFallback(op.collectionName, op.id, cleanPayload);
             updatedCount += 1;
             outcomes.push({ collectionName: op.collectionName, id: op.id, action: 'updated' });
           } else {
             await setDoc(ref, {
-              ...op.payload,
+              ...cleanPayload,
+              id: op.id,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { GitMerge, Pencil, Plus, Trash2 } from 'lucide-react';
+import { GitMerge, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { UnassignedSubjectRepairCard } from '../../components/admin/UnassignedSubjectRepairCard';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
@@ -8,12 +8,14 @@ import { useAuth } from '../../context/AuthContext';
 import {
   buildSubjectConsolidationPlan,
   CANONICAL_SUBJECT_PRESETS,
+  resolveOrderedTopicsForSubjectIds,
   safeSortOrder,
 } from '../../lib/syllabusHierarchy';
 import {
   clampString,
   deleteAdminEntity,
   fetchAllAdminCollection,
+  formatFirestoreErrorMessage,
   generateSafeId,
   upsertAdminEntity,
 } from '../../services/firestoreService';
@@ -33,6 +35,9 @@ import {
 export function AdminSubjectsPage() {
   const { firebaseUser } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -74,21 +79,32 @@ export function AdminSubjectsPage() {
         fetchAllAdminCollection<Question>('questions'),
         fetchAllAdminCollection<TestPaper>('tests'),
       ]);
-      setSubjects(subs.sort((a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder)));
-      setCourses(crs);
-      setExaminations(exs);
+      const sortedSubs = [...subs].sort(
+        (a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder)
+      );
+      const sortedCourses = [...crs].sort(
+        (a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder)
+      );
+      const sortedExams = [...exs].sort(
+        (a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder)
+      );
+      setSubjects(sortedSubs);
+      setCourses(sortedCourses);
+      setExaminations(sortedExams);
       setUnits(unts);
       setChapters(chps);
       setTopics(tpcs);
       setMaterials(mats);
       setQuestions(qs);
       setTests(tsts);
-      if (crs.length > 0 && !form.courseId) {
-        setForm((p) => ({ ...p, courseId: crs[0].id }));
-        setSelectedExaminationId((prev) => prev || crs[0].examinationId);
+      if (sortedCourses.length > 0) {
+        setForm((prev) =>
+          prev.courseId ? prev : { ...prev, courseId: sortedCourses[0].id }
+        );
+        setSelectedExaminationId((prev) => prev || sortedCourses[0].examinationId);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load subjects.');
+      setError(formatFirestoreErrorMessage(err, 'Unable to load subjects.'));
     } finally {
       setLoading(false);
     }
@@ -96,8 +112,38 @@ export function AdminSubjectsPage() {
 
   useEffect(() => {
     void loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const resetForm = (options?: {
+    defaultExamId?: string;
+    defaultCourseId?: string;
+    clearFeedback?: boolean;
+    nextSortOrder?: number;
+  }) => {
+    const targetExamId =
+      options?.defaultExamId ?? (selectedExaminationId || courses[0]?.examinationId || '');
+    const matchingCourse =
+      courses.find((c) => c.id === options?.defaultCourseId) ||
+      courses.find((c) => c.examinationId === targetExamId) ||
+      courses[0];
+
+    setEditingId(null);
+    if (targetExamId) {
+      setSelectedExaminationId(targetExamId);
+    }
+    setForm({
+      courseId: matchingCourse?.id ?? '',
+      title: '',
+      scope: 'general',
+      description: '',
+      sortOrder: options?.nextSortOrder ?? Math.max(1, subjects.length + 1),
+      isPublished: true,
+    });
+    if (options?.clearFeedback) {
+      setError(null);
+      setNotice(null);
+    }
+  };
 
   const consolidationPlans = useMemo(
     () =>
@@ -114,7 +160,11 @@ export function AdminSubjectsPage() {
   );
 
   const handleConsolidateHierarchy = async () => {
-    if (!firebaseUser || consolidationPlans.length === 0) return;
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
+    if (consolidationPlans.length === 0) return;
     setConsolidating(true);
     setError(null);
     setNotice(null);
@@ -230,15 +280,16 @@ export function AdminSubjectsPage() {
         }
       }
 
+      await loadData();
       setNotice(
         `Consolidated syllabus hierarchy: ${updatedSubjects} subject(s) standardized, ${movedRecords} child record(s) re-associated, and ${removedShells} duplicate/split subject shell(s) removed.`
       );
-      await loadData();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to consolidate subject hierarchy. Please reload and retry.'
+        formatFirestoreErrorMessage(
+          err,
+          'Failed to consolidate subject hierarchy. Please reload and retry.'
+        )
       );
     } finally {
       setConsolidating(false);
@@ -247,12 +298,43 @@ export function AdminSubjectsPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !form.courseId) return;
+    if (saving) return;
+
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
+    if (!form.courseId) {
+      setError('Select a parent course before saving.');
+      return;
+    }
     const parentCourse = courses.find((c) => c.id === form.courseId);
-    if (!parentCourse) return;
+    if (!parentCourse) {
+      setError('Selected parent course was not found. Choose a valid course and retry.');
+      return;
+    }
+    const trimmedTitle = clampString(form.title, 160);
+    if (trimmedTitle.length < 2) {
+      setError('Subject title must be at least 2 characters.');
+      return;
+    }
+    const parsedSortOrder = Number(form.sortOrder);
+    if (!Number.isFinite(parsedSortOrder) || parsedSortOrder < 0 || parsedSortOrder > 10000) {
+      setError('Sort order must be a number between 0 and 10000.');
+      return;
+    }
+
+    const isEdit = Boolean(editingId);
+    const id = editingId || generateSafeId('subj');
+    const existingSubject = isEdit ? subjects.find((s) => s.id === editingId) : undefined;
+    if (isEdit && !existingSubject) {
+      setError('This subject could not be matched to a loaded record. Please reload and try again.');
+      return;
+    }
+
+    setSaving(true);
     setError(null);
     setNotice(null);
-    const id = editingId || generateSafeId('subj');
 
     try {
       await upsertAdminEntity<Subject>(
@@ -260,33 +342,124 @@ export function AdminSubjectsPage() {
         id,
         {
           id,
-          courseId: form.courseId,
+          courseId: parentCourse.id,
           examinationId: parentCourse.examinationId,
-          title: clampString(form.title, 160),
+          title: trimmedTitle,
           scope: form.scope,
           description: clampString(form.description, 2000),
-          sortOrder: Math.min(Math.max(0, Number(form.sortOrder) || 0), 10000),
+          sortOrder: Math.round(parsedSortOrder),
           isPublished: form.isPublished,
-          createdBy: firebaseUser.uid,
+          createdBy: existingSubject?.createdBy ?? firebaseUser.uid,
         },
-        Boolean(editingId)
+        isEdit
       );
-      setNotice(editingId ? 'Subject updated.' : 'Subject created.');
-      setEditingId(null);
-      setForm((p) => ({ ...p, title: '', description: '' }));
+
+      let cascaded = 0;
+      if (isEdit && existingSubject && existingSubject.courseId !== parentCourse.id) {
+        const subjectUnits = units.filter((u) => u.subjectId === id);
+        for (const unit of subjectUnits) {
+          await upsertAdminEntity<Unit>(
+            'units',
+            unit.id,
+            { ...unit, courseId: parentCourse.id },
+            true
+          );
+          cascaded += 1;
+        }
+        const unitIds = new Set(subjectUnits.map((u) => u.id));
+
+        const subjectChapters = chapters.filter(
+          (c) => c.subjectId === id || (Boolean(c.unitId) && unitIds.has(c.unitId))
+        );
+        for (const chapter of subjectChapters) {
+          await upsertAdminEntity<Chapter>(
+            'chapters',
+            chapter.id,
+            { ...chapter, courseId: parentCourse.id },
+            true
+          );
+          cascaded += 1;
+        }
+        const chapterIds = new Set(subjectChapters.map((c) => c.id));
+
+        const subjectTopics = topics.filter(
+          (t) =>
+            t.subjectId === id ||
+            (Boolean(t.unitId) && unitIds.has(t.unitId)) ||
+            (Boolean(t.chapterId) && chapterIds.has(t.chapterId))
+        );
+        for (const topic of subjectTopics) {
+          await upsertAdminEntity<Topic>(
+            'topics',
+            topic.id,
+            { ...topic, courseId: parentCourse.id },
+            true
+          );
+          cascaded += 1;
+        }
+        const topicIds = new Set(subjectTopics.map((t) => t.id));
+
+        for (const material of materials.filter(
+          (m) => m.subjectId === id || topicIds.has(m.topicId)
+        )) {
+          await upsertAdminEntity<StudyMaterial>(
+            'studyMaterials',
+            material.id,
+            { ...material, courseId: parentCourse.id },
+            true
+          );
+          cascaded += 1;
+        }
+      }
+
       await loadData();
+      resetForm({
+        defaultExamId: parentCourse.examinationId,
+        defaultCourseId: parentCourse.id,
+        nextSortOrder: isEdit ? subjects.length + 1 : subjects.length + 2,
+      });
+      setNotice(
+        isEdit
+          ? cascaded > 0
+            ? `Subject "${trimmedTitle}" updated and ${cascaded} linked record(s) synchronized to the new parent course.`
+            : `Subject "${trimmedTitle}" updated.`
+          : `Subject "${trimmedTitle}" created.`
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save subject.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to save subject.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (subject: Subject) => {
+    if (deletingId) return;
+    setDeletingId(subject.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await deleteAdminEntity('subjects', subject.id);
+      setConfirmDeleteId(null);
+      if (editingId === subject.id) {
+        resetForm();
+      }
+      await loadData();
+      setNotice(`Subject "${subject.title}" deleted.`);
+    } catch (err) {
+      setError(formatFirestoreErrorMessage(err, `Failed to delete "${subject.title}".`));
+    } finally {
+      setDeletingId(null);
     }
   };
 
   const handlePublishAllDrafts = async () => {
-    if (!firebaseUser || !selectedExaminationId) return;
-    const drafts = subjects.filter(
-      (subject) => subject.examinationId === selectedExaminationId && !subject.isPublished
-    );
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
+    const drafts = visibleSubjects.filter((subject) => !subject.isPublished);
     if (drafts.length === 0) {
-      setNotice('There are no draft subjects in this examination.');
+      setNotice('There are no draft subjects in the current view.');
       return;
     }
     setPublishing(true);
@@ -304,22 +477,41 @@ export function AdminSubjectsPage() {
           true
         );
       }
-      setNotice(`Published ${drafts.length} subjects for students.`);
       await loadData();
+      setNotice(`Published ${drafts.length} subject${drafts.length === 1 ? '' : 's'} for students.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to publish draft subjects.');
+      setError(formatFirestoreErrorMessage(err, 'Unable to publish draft subjects.'));
     } finally {
       setPublishing(false);
     }
   };
 
-  const examinationCourses = courses.filter((course) => course.examinationId === selectedExaminationId);
+  const examinationCourses = selectedExaminationId
+    ? courses.filter((course) => course.examinationId === selectedExaminationId)
+    : courses;
+  const courseOptionMissingFromExam =
+    Boolean(form.courseId) && !examinationCourses.some((c) => c.id === form.courseId);
+  const fallbackSelectedCourse = courseOptionMissingFromExam
+    ? courses.find((c) => c.id === form.courseId)
+    : undefined;
+
   const visibleSubjects = selectedExaminationId
     ? subjects.filter((subject) => subject.examinationId === selectedExaminationId)
     : subjects;
 
-  const topicCountForSubject = (subjectId: string) =>
-    topics.filter((topic) => topic.subjectId === subjectId).length;
+  const topicCountBySubjectId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of subjects) {
+      const ordered = resolveOrderedTopicsForSubjectIds({
+        subjectIds: new Set([s.id]),
+        allUnits: units,
+        allChapters: chapters,
+        allTopics: topics,
+      });
+      map.set(s.id, ordered.length);
+    }
+    return map;
+  }, [subjects, units, chapters, topics]);
 
   return (
     <AppShell
@@ -330,6 +522,9 @@ export function AdminSubjectsPage() {
       isAdminWorkspace
     >
       <div className="space-y-6">
+        {notice && <SuccessBanner message={notice} />}
+        {error && <ErrorState message={error} onRetry={() => void loadData()} />}
+
         {!loading && (
           <UnassignedSubjectRepairCard
             subjects={subjects}
@@ -399,9 +594,30 @@ export function AdminSubjectsPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-panel border border-edge rounded-xl p-6 shadow-sm h-fit">
-            <h2 className="text-base font-semibold text-ink mb-4">
-              {editingId ? 'Edit Subject' : 'Create Subject'}
-            </h2>
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="text-base font-semibold text-ink">
+                  {editingId ? 'Edit Subject' : 'Create Subject'}
+                </h2>
+                {editingId && (
+                  <p className="mt-0.5 text-[11px] font-mono text-ink-faint">
+                    ID: {editingId}
+                  </p>
+                )}
+              </div>
+              {editingId && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => resetForm({ clearFeedback: true })}
+                  className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink disabled:opacity-60"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel</span>
+                </button>
+              )}
+            </div>
+
             {courses.length === 0 ? (
               <p className="text-xs text-accent-text">
                 Create a Course first before adding Subjects.
@@ -417,19 +633,24 @@ export function AdminSubjectsPage() {
                   </label>
                   <select
                     id="subj-examination"
-                    required
                     value={selectedExaminationId}
                     onChange={(e) => {
                       const nextExamId = e.target.value;
-                      const nextCourse = courses.find(
-                        (course) => course.examinationId === nextExamId
-                      );
+                      const nextCourse = nextExamId
+                        ? courses.find((course) => course.examinationId === nextExamId)
+                        : courses[0];
                       setSelectedExaminationId(nextExamId);
-                      setForm((p) => ({ ...p, courseId: nextCourse?.id || '' }));
+                      setForm((p) => ({
+                        ...p,
+                        courseId:
+                          editingId && nextExamId === ''
+                            ? p.courseId
+                            : nextCourse?.id || '',
+                      }));
                     }}
                     className="w-full px-3 py-2 text-sm rounded-lg border border-edge-strong bg-field text-ink"
                   >
-                    <option value="">Choose examination body...</option>
+                    <option value="">All examination bodies</option>
                     {examinations
                       .filter((exam) =>
                         courses.some((course) => course.examinationId === exam.id)
@@ -456,6 +677,16 @@ export function AdminSubjectsPage() {
                     onChange={(e) => setForm((p) => ({ ...p, courseId: e.target.value }))}
                     className="w-full px-3 py-2 text-sm rounded-lg border border-edge-strong bg-field text-ink focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent"
                   >
+                    {examinationCourses.length === 0 && (
+                      <option value="">Choose parent course...</option>
+                    )}
+                    {courseOptionMissingFromExam && form.courseId && (
+                      <option value={form.courseId}>
+                        {fallbackSelectedCourse
+                          ? `${fallbackSelectedCourse.title} (Linked Course)`
+                          : `Missing Course (${form.courseId})`}
+                      </option>
+                    )}
                     {examinationCourses.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.title}
@@ -568,7 +799,7 @@ export function AdminSubjectsPage() {
                   </label>
                   <textarea
                     id="subj-desc"
-                    rows={2}
+                    rows={3}
                     maxLength={2000}
                     value={form.description}
                     onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
@@ -589,16 +820,26 @@ export function AdminSubjectsPage() {
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-accent text-accent-ink hover:bg-accent-hover transition-colors"
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-60 transition-colors"
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{editingId ? 'Update Subject' : 'Create Subject'}</span>
+                    {editingId ? <Pencil className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                    <span>
+                      {saving
+                        ? editingId
+                          ? 'Updating Subject...'
+                          : 'Creating Subject...'
+                        : editingId
+                          ? 'Update Subject'
+                          : 'Create Subject'}
+                    </span>
                   </button>
                   {editingId && (
                     <button
                       type="button"
-                      onClick={() => setEditingId(null)}
-                      className="px-3 py-2 text-xs font-medium rounded-lg border border-edge-strong bg-subtle text-ink hover:bg-canvas transition-colors"
+                      disabled={saving}
+                      onClick={() => resetForm({ clearFeedback: true })}
+                      className="px-3 py-2 text-xs font-medium rounded-lg border border-edge-strong bg-subtle text-ink hover:bg-canvas disabled:opacity-60 transition-colors"
                     >
                       Cancel
                     </button>
@@ -609,7 +850,6 @@ export function AdminSubjectsPage() {
           </div>
 
           <div className="lg:col-span-7 space-y-4">
-            {notice && <SuccessBanner message={notice} />}
             {!loading && visibleSubjects.some((subject) => !subject.isPublished) && (
               <div className="flex items-center justify-between gap-3 rounded-xl border border-edge bg-subtle p-4">
                 <p className="text-sm text-ink-muted">
@@ -626,7 +866,6 @@ export function AdminSubjectsPage() {
                 </button>
               </div>
             )}
-            {error && <ErrorState message={error} onRetry={() => void loadData()} />}
 
             {loading ? (
               <LoadingState label="Loading subjects..." />
@@ -639,49 +878,91 @@ export function AdminSubjectsPage() {
               <div className="bg-panel border border-edge rounded-xl shadow-sm divide-y divide-edge">
                 {visibleSubjects.map((s) => {
                   const crs = courses.find((c) => c.id === s.courseId);
-                  const topicCount = topicCountForSubject(s.id);
+                  const topicCount = topicCountBySubjectId.get(s.id) ?? 0;
+                  const isEditingThis = editingId === s.id;
                   return (
-                    <div key={s.id} className="p-4 flex items-start justify-between gap-4">
-                      <div>
+                    <div
+                      key={s.id}
+                      className={`p-4 flex items-start justify-between gap-4 transition-colors ${
+                        isEditingThis ? 'bg-accent/5' : ''
+                      }`}
+                    >
+                      <div className="min-w-0">
                         <div className="text-xs font-mono text-accent-text">
-                          {crs?.title || s.courseId} · #{s.sortOrder} ·{' '}
+                          {crs?.title || s.courseId} ·{' '}
+                          {s.scope === 'uttarakhand' ? 'Uttarakhand' : 'General'} · #{s.sortOrder} ·{' '}
                           {topicCount} topic{topicCount === 1 ? '' : 's'} ·{' '}
                           {s.isPublished ? 'Published' : 'Draft'}
                         </div>
                         <h3 className="mt-1 text-sm font-semibold text-ink">{s.title}</h3>
+                        {s.description && (
+                          <p className="mt-1 text-xs text-ink-muted line-clamp-2">
+                            {s.description}
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           aria-label={`Edit ${s.title}`}
                           onClick={() => {
+                            const parentCourse = courses.find((c) => c.id === s.courseId);
+                            const resolvedExamId =
+                              parentCourse?.examinationId ||
+                              s.examinationId ||
+                              examinations[0]?.id ||
+                              '';
                             setEditingId(s.id);
-                            setSelectedExaminationId(s.examinationId);
+                            setSelectedExaminationId(resolvedExamId);
                             setForm({
                               courseId: s.courseId,
                               title: s.title,
                               scope: s.scope,
                               description: s.description || '',
-                              sortOrder: s.sortOrder,
+                              sortOrder:
+                                safeSortOrder(s.sortOrder) === Number.MAX_SAFE_INTEGER
+                                  ? 0
+                                  : s.sortOrder,
                               isPublished: s.isPublished,
                             });
+                            setConfirmDeleteId(null);
+                            setError(null);
+                            setNotice(null);
                           }}
                           className="p-2 rounded-lg text-ink-muted hover:text-ink hover:bg-subtle transition-colors"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${s.title}`}
-                          onClick={async () => {
-                            await deleteAdminEntity('subjects', s.id);
-                            setNotice('Subject deleted.');
-                            await loadData();
-                          }}
-                          className="p-2 rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {confirmDeleteId === s.id ? (
+                          <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px]">
+                            <button
+                              type="button"
+                              disabled={deletingId === s.id}
+                              onClick={() => void handleDelete(s)}
+                              className="font-semibold text-red-600 dark:text-red-400 hover:underline disabled:opacity-60"
+                            >
+                              {deletingId === s.id ? 'Deleting...' : 'Confirm'}
+                            </button>
+                            <span className="text-ink-faint">/</span>
+                            <button
+                              type="button"
+                              disabled={deletingId === s.id}
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="text-ink-muted hover:text-ink disabled:opacity-60"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`Delete ${s.title}`}
+                            onClick={() => setConfirmDeleteId(s.id)}
+                            className="p-2 rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2, X } from 'lucide-react';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { ADMIN_NAV_ITEMS } from '../../config/navigation';
@@ -8,18 +8,23 @@ import {
   clampString,
   deleteAdminEntity,
   fetchAllAdminCollection,
+  formatFirestoreErrorMessage,
   generateSafeId,
   upsertAdminEntity,
 } from '../../services/firestoreService';
-import { Course, CourseLanguage, CourseLevel, Examination } from '../../types/academic';
+import { Course, CourseLanguage, CourseLevel, Examination, Subject } from '../../types/academic';
 
 export function AdminCoursesPage() {
   const { firebaseUser } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [courses, setCourses] = useState<Course[]>([]);
   const [exams, setExams] = useState<Examination[]>([]);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
   const [selectedExamId, setSelectedExamId] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -38,44 +43,86 @@ export function AdminCoursesPage() {
     setLoading(true);
     setError(null);
     try {
-      const [crs, exms] = await Promise.all([
+      const [crs, exms, subjs] = await Promise.all([
         fetchAllAdminCollection<Course>('courses'),
         fetchAllAdminCollection<Examination>('examinations'),
+        fetchAllAdminCollection<Subject>('subjects'),
       ]);
       setCourses(crs.sort((a, b) => a.sortOrder - b.sortOrder));
       setExams(exms);
-      if (exms.length > 0 && !form.examinationId) {
-        setForm((p) => ({ ...p, examinationId: exms[0].id }));
-        setSelectedExamId(exms[0].id);
-      } else if (form.examinationId && !selectedExamId) {
-        setSelectedExamId(form.examinationId);
+      setSubjects(subjs);
+      if (exms.length > 0) {
+        setForm((p) => (p.examinationId ? p : { ...p, examinationId: exms[0].id }));
+        setSelectedExamId((prev) => prev || exms[0].id);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load courses.');
+      setError(formatFirestoreErrorMessage(err, 'Unable to load courses.'));
     } finally {
       setLoading(false);
     }
   };
 
-  const visibleCourses = courses.filter((course) => course.examinationId === selectedExamId);
+  const visibleCourses = selectedExamId
+    ? courses.filter((course) => course.examinationId === selectedExamId)
+    : courses;
 
   useEffect(() => {
     void loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const resetForm = (clearFeedback = false, defaultExamId?: string) => {
+    setEditingId(null);
+    setForm({
+      examinationId: defaultExamId ?? (selectedExamId || exams[0]?.id || ''),
+      title: '',
+      slug: '',
+      summary: '',
+      level: 'Integrated',
+      language: 'Bilingual',
+      sortOrder: courses.length + 1,
+      isPublished: true,
+    });
+    if (clearFeedback) {
+      setError(null);
+      setNotice(null);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !form.examinationId) return;
-    setError(null);
-    setNotice(null);
-    const id = editingId || generateSafeId('crs');
-    const slug =
+    if (saving) return;
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
+    if (!form.examinationId) {
+      setError('Select a parent Examination before saving.');
+      return;
+    }
+    const trimmedTitle = clampString(form.title, 180);
+    if (trimmedTitle.length < 2) {
+      setError('Course title must be at least 2 characters.');
+      return;
+    }
+    const rawSlug =
       form.slug.trim() ||
-      form.title
+      trimmedTitle
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/(^-|-$)/g, '');
+    const slug = clampString(rawSlug || 'course', 128);
+    if (slug.length < 2) {
+      setError('Course slug must be at least 2 characters.');
+      return;
+    }
+
+    const isEdit = Boolean(editingId);
+    const id = editingId || generateSafeId('crs');
+    const existingCourse = isEdit ? courses.find((c) => c.id === editingId) : undefined;
+
+    setSaving(true);
+    setError(null);
+    setNotice(null);
 
     try {
       await upsertAdminEntity<Course>(
@@ -84,23 +131,45 @@ export function AdminCoursesPage() {
         {
           id,
           examinationId: form.examinationId,
-          title: clampString(form.title, 180),
-          slug: clampString(slug, 128),
+          title: trimmedTitle,
+          slug,
           summary: clampString(form.summary, 2500),
           level: form.level,
           language: form.language,
-          sortOrder: Number(form.sortOrder) || 0,
+          sortOrder: Math.min(Math.max(0, Number(form.sortOrder) || 0), 10000),
           isPublished: form.isPublished,
-          createdBy: firebaseUser.uid,
+          createdBy: existingCourse?.createdBy ?? firebaseUser.uid,
         },
-        Boolean(editingId)
+        isEdit
       );
-      setNotice(editingId ? 'Course updated.' : 'Course created.');
-      setEditingId(null);
-      setForm((p) => ({ ...p, title: '', slug: '', summary: '' }));
+
+      let cascaded = 0;
+      if (isEdit && existingCourse && existingCourse.examinationId !== form.examinationId) {
+        for (const subj of subjects.filter((s) => s.courseId === id)) {
+          await upsertAdminEntity<Subject>(
+            'subjects',
+            subj.id,
+            { ...subj, examinationId: form.examinationId },
+            true
+          );
+          cascaded += 1;
+        }
+      }
+
+      const savedExamId = form.examinationId;
       await loadData();
+      resetForm(false, savedExamId);
+      setNotice(
+        isEdit
+          ? cascaded > 0
+            ? `Course "${trimmedTitle}" updated and ${cascaded} linked subject(s) synchronized.`
+            : `Course "${trimmedTitle}" updated.`
+          : `Course "${trimmedTitle}" created.`
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save course.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to save course.'));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -114,9 +183,22 @@ export function AdminCoursesPage() {
     >
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 bg-panel border border-edge rounded-xl p-6 shadow-sm h-fit">
-          <h2 className="text-base font-semibold text-ink mb-4">
-            {editingId ? 'Edit Course' : 'Create Course'}
-          </h2>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-base font-semibold text-ink">
+              {editingId ? 'Edit Course' : 'Create Course'}
+            </h2>
+            {editingId && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => resetForm(true)}
+                className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink disabled:opacity-60"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+            )}
+          </div>
           {exams.length === 0 ? (
             <p className="text-xs text-accent-text">
               Please create an Examination first before creating a Course.
@@ -138,6 +220,12 @@ export function AdminCoursesPage() {
                   }}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-edge-strong bg-field text-ink focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent"
                 >
+                  {Boolean(form.examinationId) &&
+                    !exams.some((ex) => ex.id === form.examinationId) && (
+                      <option value={form.examinationId}>
+                        Missing Examination ({form.examinationId})
+                      </option>
+                    )}
                   {exams.map((ex) => (
                     <option key={ex.id} value={ex.id}>
                       {ex.code} — {ex.title}
@@ -225,16 +313,26 @@ export function AdminCoursesPage() {
               <div className="flex items-center gap-2">
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-accent text-accent-ink hover:bg-accent-hover transition-colors"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-60 transition-colors"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{editingId ? 'Update Course' : 'Create Course'}</span>
+                  {editingId ? <Pencil className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                  <span>
+                    {saving
+                      ? editingId
+                        ? 'Updating Course...'
+                        : 'Creating Course...'
+                      : editingId
+                        ? 'Update Course'
+                        : 'Create Course'}
+                  </span>
                 </button>
                 {editingId && (
                   <button
                     type="button"
-                    onClick={() => setEditingId(null)}
-                    className="px-3 py-2 text-xs font-medium rounded-lg border border-edge-strong bg-subtle text-ink hover:bg-canvas transition-colors"
+                    disabled={saving}
+                    onClick={() => resetForm(true)}
+                    className="px-3 py-2 text-xs font-medium rounded-lg border border-edge-strong bg-subtle text-ink hover:bg-canvas disabled:opacity-60 transition-colors"
                   >
                     Cancel
                   </button>
@@ -249,10 +347,21 @@ export function AdminCoursesPage() {
           {error && <ErrorState message={error} onRetry={() => void loadData()} />}
 
           <div className="bg-panel border border-edge rounded-xl p-4">
-            <label htmlFor="course-exam-filter" className="block text-xs font-medium text-ink-muted mb-1">Show courses for examination body</label>
-            <select id="course-exam-filter" value={selectedExamId} onChange={(e) => setSelectedExamId(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-edge-strong bg-field text-ink">
-              <option value="">Choose examination body...</option>
-              {exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.code} — {exam.title}</option>)}
+            <label htmlFor="course-exam-filter" className="block text-xs font-medium text-ink-muted mb-1">
+              Show courses for examination body
+            </label>
+            <select
+              id="course-exam-filter"
+              value={selectedExamId}
+              onChange={(e) => setSelectedExamId(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-edge-strong bg-field text-ink"
+            >
+              <option value="">All examination bodies</option>
+              {exams.map((exam) => (
+                <option key={exam.id} value={exam.id}>
+                  {exam.code} — {exam.title}
+                </option>
+              ))}
             </select>
           </div>
           {loading ? (
@@ -268,7 +377,7 @@ export function AdminCoursesPage() {
                 const ex = exams.find((e) => e.id === c.examinationId);
                 return (
                   <div key={c.id} className="p-4 flex items-start justify-between gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <div className="text-xs font-mono text-accent-text">
                         {ex?.code || c.examinationId} · {c.level} · {c.language} ·{' '}
                         {c.isPublished ? 'Published' : 'Draft'}
@@ -276,12 +385,17 @@ export function AdminCoursesPage() {
                       <h3 className="mt-1 text-sm font-semibold text-ink">
                         {c.title}
                       </h3>
+                      {c.summary && (
+                        <p className="mt-1 text-xs text-ink-muted line-clamp-2">{c.summary}</p>
+                      )}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
+                        aria-label={`Edit ${c.title}`}
                         onClick={() => {
                           setEditingId(c.id);
+                          setSelectedExamId(c.examinationId);
                           setForm({
                             examinationId: c.examinationId,
                             title: c.title,
@@ -292,22 +406,64 @@ export function AdminCoursesPage() {
                             sortOrder: c.sortOrder,
                             isPublished: c.isPublished,
                           });
+                          setConfirmDeleteId(null);
+                          setError(null);
+                          setNotice(null);
                         }}
                         className="p-2 rounded-lg text-ink-muted hover:text-ink hover:bg-subtle transition-colors"
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await deleteAdminEntity('courses', c.id);
-                          setNotice('Course deleted.');
-                          await loadData();
-                        }}
-                        className="p-2 rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {confirmDeleteId === c.id ? (
+                        <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px]">
+                          <button
+                            type="button"
+                            disabled={deletingId === c.id}
+                            onClick={async () => {
+                              setDeletingId(c.id);
+                              setError(null);
+                              setNotice(null);
+                              try {
+                                await deleteAdminEntity('courses', c.id);
+                                setConfirmDeleteId(null);
+                                if (editingId === c.id) resetForm();
+                                await loadData();
+                                setNotice(`Course "${c.title}" deleted.`);
+                              } catch (err) {
+                                setError(
+                                  formatFirestoreErrorMessage(
+                                    err,
+                                    `Failed to delete course "${c.title}".`
+                                  )
+                                );
+                              } finally {
+                                setDeletingId(null);
+                              }
+                            }}
+                            className="font-semibold text-red-600 dark:text-red-400 hover:underline disabled:opacity-60"
+                          >
+                            {deletingId === c.id ? 'Deleting...' : 'Confirm'}
+                          </button>
+                          <span className="text-ink-faint">/</span>
+                          <button
+                            type="button"
+                            disabled={deletingId === c.id}
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="text-ink-muted hover:text-ink disabled:opacity-60"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={`Delete ${c.title}`}
+                          onClick={() => setConfirmDeleteId(c.id)}
+                          className="p-2 rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

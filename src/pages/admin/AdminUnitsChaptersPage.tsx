@@ -10,6 +10,7 @@ import {
   clampString,
   deleteAdminEntity,
   fetchAllAdminCollection,
+  formatFirestoreErrorMessage,
   generateSafeId,
   upsertAdminEntity,
 } from '../../services/firestoreService';
@@ -34,6 +35,9 @@ export function AdminUnitsChaptersPage() {
   const [subjectFilter, setSubjectFilter] = useState('');
   const [editingUnitId, setEditingUnitId] = useState<string | null>(null);
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
+  const [confirmDeleteUnitId, setConfirmDeleteUnitId] = useState<string | null>(null);
+  const [confirmDeleteChapterId, setConfirmDeleteChapterId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [unitForm, setUnitForm] = useState({
     subjectId: '',
@@ -81,14 +85,14 @@ export function AdminUnitsChaptersPage() {
       setMaterials(mats);
       setQuestions(qs);
 
-      if (sortedSubjs.length > 0 && !unitForm.subjectId) {
-        setUnitForm((p) => ({ ...p, subjectId: sortedSubjs[0].id }));
+      if (sortedSubjs.length > 0) {
+        setUnitForm((p) => (p.subjectId ? p : { ...p, subjectId: sortedSubjs[0].id }));
       }
-      if (sortedUnits.length > 0 && !chapterForm.unitId) {
-        setChapterForm((p) => ({ ...p, unitId: sortedUnits[0].id }));
+      if (sortedUnits.length > 0) {
+        setChapterForm((p) => (p.unitId ? p : { ...p, unitId: sortedUnits[0].id }));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load units and chapters.');
+      setError(formatFirestoreErrorMessage(err, 'Unable to load units and chapters.'));
     } finally {
       setLoading(false);
     }
@@ -108,7 +112,7 @@ export function AdminUnitsChaptersPage() {
     [units]
   );
 
-  const resetUnitForm = (defaultSubjectId?: string) => {
+  const resetUnitForm = (defaultSubjectId?: string, clearFeedback = false) => {
     setEditingUnitId(null);
     setUnitForm({
       subjectId: defaultSubjectId ?? subjects[0]?.id ?? '',
@@ -117,9 +121,13 @@ export function AdminUnitsChaptersPage() {
       sortOrder: 1,
       isPublished: true,
     });
+    if (clearFeedback) {
+      setError(null);
+      setNotice(null);
+    }
   };
 
-  const resetChapterForm = (defaultUnitId?: string) => {
+  const resetChapterForm = (defaultUnitId?: string, clearFeedback = false) => {
     setEditingChapterId(null);
     setChapterForm({
       unitId: defaultUnitId ?? units[0]?.id ?? '',
@@ -128,13 +136,33 @@ export function AdminUnitsChaptersPage() {
       sortOrder: 1,
       isPublished: true,
     });
+    if (clearFeedback) {
+      setError(null);
+      setNotice(null);
+    }
   };
 
   const handleUnitSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !unitForm.subjectId) return;
+    if (saving) return;
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
+    if (!unitForm.subjectId) {
+      setError('Select a parent subject before saving.');
+      return;
+    }
     const subj = subjects.find((s) => s.id === unitForm.subjectId);
-    if (!subj) return;
+    if (!subj) {
+      setError('Selected parent subject was not found. Choose a valid subject and retry.');
+      return;
+    }
+    const trimmedTitle = clampString(unitForm.title, 180);
+    if (trimmedTitle.length < 2) {
+      setError('Unit title must be at least 2 characters.');
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -151,7 +179,7 @@ export function AdminUnitsChaptersPage() {
           id,
           subjectId: subj.id,
           courseId: subj.courseId,
-          title: clampString(unitForm.title, 180),
+          title: trimmedTitle,
           description: clampString(unitForm.description, 1500),
           sortOrder: Math.min(Math.max(0, Number(unitForm.sortOrder) || 0), 10000),
           isPublished: unitForm.isPublished,
@@ -228,17 +256,17 @@ export function AdminUnitsChaptersPage() {
         }
       }
 
+      await loadData();
+      resetUnitForm(subj.id);
       setNotice(
         isEdit
           ? cascaded > 0
-            ? `Unit updated and ${cascaded} linked child record(s) re-associated to ${subj.title}.`
-            : 'Unit updated.'
-          : 'Unit created.'
+            ? `Unit "${trimmedTitle}" updated and ${cascaded} linked child record(s) re-associated to ${subj.title}.`
+            : `Unit "${trimmedTitle}" updated.`
+          : `Unit "${trimmedTitle}" created.`
       );
-      resetUnitForm(subj.id);
-      await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save unit.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to save unit.'));
     } finally {
       setSaving(false);
     }
@@ -246,9 +274,25 @@ export function AdminUnitsChaptersPage() {
 
   const handleChapterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !chapterForm.unitId) return;
+    if (saving) return;
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
+    if (!chapterForm.unitId) {
+      setError('Select a parent unit before saving.');
+      return;
+    }
     const unit = units.find((u) => u.id === chapterForm.unitId);
-    if (!unit) return;
+    if (!unit) {
+      setError('Selected parent unit was not found. Choose a valid unit and retry.');
+      return;
+    }
+    const trimmedTitle = clampString(chapterForm.title, 180);
+    if (trimmedTitle.length < 2) {
+      setError('Chapter title must be at least 2 characters.');
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -266,7 +310,7 @@ export function AdminUnitsChaptersPage() {
           unitId: unit.id,
           subjectId: unit.subjectId,
           courseId: unit.courseId,
-          title: clampString(chapterForm.title, 180),
+          title: trimmedTitle,
           summary: clampString(chapterForm.summary, 2000),
           sortOrder: Math.min(Math.max(0, Number(chapterForm.sortOrder) || 0), 10000),
           isPublished: chapterForm.isPublished,
@@ -332,17 +376,17 @@ export function AdminUnitsChaptersPage() {
         }
       }
 
+      await loadData();
+      resetChapterForm(unit.id);
       setNotice(
         isEdit
           ? cascaded > 0
-            ? `Chapter updated and ${cascaded} child record(s) re-associated.`
-            : 'Chapter updated.'
-          : 'Chapter created.'
+            ? `Chapter "${trimmedTitle}" updated and ${cascaded} child record(s) re-associated.`
+            : `Chapter "${trimmedTitle}" updated.`
+          : `Chapter "${trimmedTitle}" created.`
       );
-      resetChapterForm(unit.id);
-      await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save chapter.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to save chapter.'));
     } finally {
       setSaving(false);
     }
@@ -458,7 +502,7 @@ export function AdminUnitsChaptersPage() {
                 {editingUnitId && (
                   <button
                     type="button"
-                    onClick={() => resetUnitForm()}
+                    onClick={() => resetUnitForm(undefined, true)}
                     className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -481,6 +525,12 @@ export function AdminUnitsChaptersPage() {
                       onChange={(e) => setUnitForm((p) => ({ ...p, subjectId: e.target.value }))}
                       className="w-full px-3 py-2 text-sm rounded-lg border border-edge-strong bg-field text-ink focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent"
                     >
+                      {Boolean(unitForm.subjectId) &&
+                        !subjects.some((s) => s.id === unitForm.subjectId) && (
+                          <option value={unitForm.subjectId}>
+                            Missing / Unassigned Subject ({unitForm.subjectId})
+                          </option>
+                        )}
                       {subjects.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.title}
@@ -598,19 +648,56 @@ export function AdminUnitsChaptersPage() {
                           >
                             <Pencil className="w-4 h-4" />
                           </button>
-                          <button
-                            type="button"
-                            aria-label={`Delete ${u.title}`}
-                            onClick={async () => {
-                              await deleteAdminEntity('units', u.id);
-                              setNotice('Unit removed.');
-                              if (editingUnitId === u.id) resetUnitForm();
-                              await loadData();
-                            }}
-                            className="p-2 rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {confirmDeleteUnitId === u.id ? (
+                            <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px]">
+                              <button
+                                type="button"
+                                disabled={deletingId === u.id}
+                                onClick={async () => {
+                                  setDeletingId(u.id);
+                                  setError(null);
+                                  setNotice(null);
+                                  try {
+                                    await deleteAdminEntity('units', u.id);
+                                    setConfirmDeleteUnitId(null);
+                                    if (editingUnitId === u.id) resetUnitForm();
+                                    await loadData();
+                                    setNotice(`Unit "${u.title}" removed.`);
+                                  } catch (err) {
+                                    setError(
+                                      formatFirestoreErrorMessage(
+                                        err,
+                                        `Failed to delete unit "${u.title}".`
+                                      )
+                                    );
+                                  } finally {
+                                    setDeletingId(null);
+                                  }
+                                }}
+                                className="font-semibold text-red-600 dark:text-red-400 hover:underline disabled:opacity-60"
+                              >
+                                {deletingId === u.id ? 'Deleting...' : 'Confirm'}
+                              </button>
+                              <span className="text-ink-faint">/</span>
+                              <button
+                                type="button"
+                                disabled={deletingId === u.id}
+                                onClick={() => setConfirmDeleteUnitId(null)}
+                                className="text-ink-muted hover:text-ink disabled:opacity-60"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Delete ${u.title}`}
+                              onClick={() => setConfirmDeleteUnitId(u.id)}
+                              className="p-2 rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -629,7 +716,7 @@ export function AdminUnitsChaptersPage() {
                 {editingChapterId && (
                   <button
                     type="button"
-                    onClick={() => resetChapterForm()}
+                    onClick={() => resetChapterForm(undefined, true)}
                     className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -652,6 +739,12 @@ export function AdminUnitsChaptersPage() {
                       onChange={(e) => setChapterForm((p) => ({ ...p, unitId: e.target.value }))}
                       className="w-full px-3 py-2 text-sm rounded-lg border border-edge-strong bg-field text-ink focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent"
                     >
+                      {Boolean(chapterForm.unitId) &&
+                        !sortedUnitsForSelect.some((u) => u.id === chapterForm.unitId) && (
+                          <option value={chapterForm.unitId}>
+                            Missing Unit ({chapterForm.unitId})
+                          </option>
+                        )}
                       {sortedUnitsForSelect.map((u) => {
                         const subj = subjectById.get(u.subjectId);
                         return (
@@ -773,19 +866,56 @@ export function AdminUnitsChaptersPage() {
                           >
                             <Pencil className="w-4 h-4" />
                           </button>
-                          <button
-                            type="button"
-                            aria-label={`Delete ${c.title}`}
-                            onClick={async () => {
-                              await deleteAdminEntity('chapters', c.id);
-                              setNotice('Chapter removed.');
-                              if (editingChapterId === c.id) resetChapterForm();
-                              await loadData();
-                            }}
-                            className="p-2 rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {confirmDeleteChapterId === c.id ? (
+                            <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px]">
+                              <button
+                                type="button"
+                                disabled={deletingId === c.id}
+                                onClick={async () => {
+                                  setDeletingId(c.id);
+                                  setError(null);
+                                  setNotice(null);
+                                  try {
+                                    await deleteAdminEntity('chapters', c.id);
+                                    setConfirmDeleteChapterId(null);
+                                    if (editingChapterId === c.id) resetChapterForm();
+                                    await loadData();
+                                    setNotice(`Chapter "${c.title}" removed.`);
+                                  } catch (err) {
+                                    setError(
+                                      formatFirestoreErrorMessage(
+                                        err,
+                                        `Failed to delete chapter "${c.title}".`
+                                      )
+                                    );
+                                  } finally {
+                                    setDeletingId(null);
+                                  }
+                                }}
+                                className="font-semibold text-red-600 dark:text-red-400 hover:underline disabled:opacity-60"
+                              >
+                                {deletingId === c.id ? 'Deleting...' : 'Confirm'}
+                              </button>
+                              <span className="text-ink-faint">/</span>
+                              <button
+                                type="button"
+                                disabled={deletingId === c.id}
+                                onClick={() => setConfirmDeleteChapterId(null)}
+                                className="text-ink-muted hover:text-ink disabled:opacity-60"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Delete ${c.title}`}
+                              onClick={() => setConfirmDeleteChapterId(c.id)}
+                              className="p-2 rounded-lg text-ink-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );

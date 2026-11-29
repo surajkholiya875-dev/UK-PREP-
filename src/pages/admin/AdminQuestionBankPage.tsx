@@ -14,6 +14,7 @@ import {
   clampString,
   deleteAdminEntity,
   fetchAllAdminCollection,
+  formatFirestoreErrorMessage,
   generateSafeId,
   upsertAdminEntity,
 } from '../../services/firestoreService';
@@ -76,6 +77,7 @@ export function AdminQuestionBankPage({
   } | null>(null);
   const [showPreviewAnswer, setShowPreviewAnswer] = useState(true);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
@@ -200,7 +202,7 @@ export function AdminQuestionBankPage({
     return [s?.title, u?.title, c?.title, t.title].filter(Boolean).join(' / ');
   };
 
-  const resetForm = (preserveTopic = true) => {
+  const resetForm = (preserveTopic = true, clearFeedback = false) => {
     setEditingId(null);
     setForm((p) => ({
       examinationId: preserveTopic && p.examinationId ? p.examinationId : exams[0]?.id || '',
@@ -226,17 +228,30 @@ export function AdminQuestionBankPage({
       isVerified: defaultType === 'pyq',
       isPublished: true,
     }));
+    if (clearFeedback) {
+      setError(null);
+      setNotice(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !form.topicId) {
+    if (saving) return;
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
+    if (!form.topicId) {
       setError('Select a target topic before saving.');
       return;
     }
     const topic = topicMap.get(form.topicId);
     if (!topic) {
       setError('Selected topic was not found.');
+      return;
+    }
+    if (form.stem.trim().length < 5) {
+      setError('Question text must be at least 5 characters.');
       return;
     }
 
@@ -337,11 +352,11 @@ export function AdminQuestionBankPage({
         },
         isEdit
       );
-      setNotice(isEdit ? 'Question updated.' : 'Question added to bank.');
-      resetForm(true);
       await loadData();
+      resetForm(true);
+      setNotice(isEdit ? 'Question updated.' : 'Question added to bank.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save question.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to save question.'));
     } finally {
       setSaving(false);
     }
@@ -368,10 +383,10 @@ export function AdminQuestionBankPage({
         { ...q, isPublished: nextPublish },
         true
       );
-      setNotice(`Question "${q.stem.slice(0, 48)}..." ${nextPublish ? 'published' : 'unpublished'}.`);
       await loadData();
+      setNotice(`Question "${q.stem.slice(0, 48)}..." ${nextPublish ? 'published' : 'unpublished'}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update publication status.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to update publication status.'));
     }
   };
 
@@ -611,7 +626,7 @@ export function AdminQuestionBankPage({
               {editingId && (
                 <button
                   type="button"
-                  onClick={() => resetForm(true)}
+                  onClick={() => resetForm(true, true)}
                   className="text-xs text-ink-muted hover:text-ink inline-flex items-center gap-1"
                 >
                   <X className="w-3.5 h-3.5" /> Cancel
@@ -1177,22 +1192,35 @@ export function AdminQuestionBankPage({
                         <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px]">
                           <button
                             type="button"
+                            disabled={deletingId === q.id}
                             onClick={async () => {
-                              await deleteAdminEntity('questions', q.id);
-                              setConfirmDeleteId(null);
-                              setNotice('Question deleted.');
-                              if (editingId === q.id) resetForm(true);
-                              await loadData();
+                              setDeletingId(q.id);
+                              setError(null);
+                              setNotice(null);
+                              try {
+                                await deleteAdminEntity('questions', q.id);
+                                setConfirmDeleteId(null);
+                                if (editingId === q.id) resetForm(true);
+                                await loadData();
+                                setNotice('Question deleted.');
+                              } catch (err) {
+                                setError(
+                                  formatFirestoreErrorMessage(err, 'Failed to delete question.')
+                                );
+                              } finally {
+                                setDeletingId(null);
+                              }
                             }}
-                            className="font-semibold text-red-600 dark:text-red-400 hover:underline"
+                            className="font-semibold text-red-600 dark:text-red-400 hover:underline disabled:opacity-60"
                           >
-                            Confirm
+                            {deletingId === q.id ? 'Deleting...' : 'Confirm'}
                           </button>
                           <span className="text-ink-faint">/</span>
                           <button
                             type="button"
+                            disabled={deletingId === q.id}
                             onClick={() => setConfirmDeleteId(null)}
-                            className="text-ink-muted hover:text-ink"
+                            className="text-ink-muted hover:text-ink disabled:opacity-60"
                           >
                             Cancel
                           </button>

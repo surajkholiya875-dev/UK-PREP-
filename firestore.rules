@@ -50,6 +50,28 @@ service cloud.firestore {
       return (val is int || val is float) && val >= minVal && val <= maxVal;
     }
 
+    function hasCleanCreatedMeta(data, docId, allowedKeys) {
+      return 'id' in data
+        && data.id == docId
+        && 'createdBy' in data
+        && isValidId(data.createdBy)
+        && 'createdAt' in data
+        && data.createdAt is timestamp
+        && data.keys().hasOnly(allowedKeys);
+    }
+
+    function canAdminRepairLegacyDoc(docId, allowedKeys) {
+      return !hasCleanCreatedMeta(existing(), docId, allowedKeys)
+        && (
+          ('createdBy' in existing() && isValidId(existing().createdBy) && incoming().createdBy == existing().createdBy)
+          || (!('createdBy' in existing() && isValidId(existing().createdBy)) && incoming().createdBy == request.auth.uid)
+        )
+        && (
+          ('createdAt' in existing() && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt)
+          || (!('createdAt' in existing() && existing().createdAt is timestamp) && incoming().createdAt == request.time)
+        );
+    }
+
     // -------------------------------------------------------------------------
     // Entity Validation Blueprints (Anti-Update-Gap)
     // -------------------------------------------------------------------------
@@ -525,10 +547,15 @@ service cloud.firestore {
       allow update: if isValidId(examId)
         && isAdmin()
         && isValidExamination(incoming(), examId)
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'code', 'category', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), examId, ['id', 'title', 'code', 'category', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'code', 'category', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(examId, ['id', 'title', 'code', 'category', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(examId) && isAdmin();
     }
 
@@ -547,10 +574,15 @@ service cloud.firestore {
         && isAdmin()
         && isValidCourse(incoming(), courseId)
         && exists(/databases/$(database)/documents/examinations/$(incoming().examinationId))
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['examinationId', 'title', 'slug', 'summary', 'level', 'language', 'isPublished', 'sortOrder', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), courseId, ['id', 'examinationId', 'title', 'slug', 'summary', 'level', 'language', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['examinationId', 'title', 'slug', 'summary', 'level', 'language', 'isPublished', 'sortOrder', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(courseId, ['id', 'examinationId', 'title', 'slug', 'summary', 'level', 'language', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(courseId) && isAdmin();
     }
 
@@ -568,10 +600,15 @@ service cloud.firestore {
       allow update: if isValidId(subjectId)
         && isAdmin()
         && isValidSubject(incoming(), subjectId)
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), subjectId, ['id', 'courseId', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(subjectId, ['id', 'courseId', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(subjectId) && isAdmin();
     }
 
@@ -589,10 +626,15 @@ service cloud.firestore {
       allow update: if isValidId(unitId)
         && isAdmin()
         && isValidUnit(incoming(), unitId)
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'courseId', 'title', 'description', 'sortOrder', 'isPublished', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), unitId, ['id', 'subjectId', 'courseId', 'title', 'description', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'courseId', 'title', 'description', 'sortOrder', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(unitId, ['id', 'subjectId', 'courseId', 'title', 'description', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(unitId) && isAdmin();
     }
 
@@ -610,10 +652,15 @@ service cloud.firestore {
       allow update: if isValidId(chapterId)
         && isAdmin()
         && isValidChapter(incoming(), chapterId)
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['unitId', 'subjectId', 'courseId', 'title', 'summary', 'sortOrder', 'isPublished', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), chapterId, ['id', 'unitId', 'subjectId', 'courseId', 'title', 'summary', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['unitId', 'subjectId', 'courseId', 'title', 'summary', 'sortOrder', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(chapterId, ['id', 'unitId', 'subjectId', 'courseId', 'title', 'summary', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(chapterId) && isAdmin();
     }
 
@@ -631,10 +678,15 @@ service cloud.firestore {
       allow update: if isValidId(topicId)
         && isAdmin()
         && isValidTopic(incoming(), topicId)
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['chapterId', 'unitId', 'subjectId', 'courseId', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), topicId, ['id', 'chapterId', 'unitId', 'subjectId', 'courseId', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['chapterId', 'unitId', 'subjectId', 'courseId', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(topicId, ['id', 'chapterId', 'unitId', 'subjectId', 'courseId', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(topicId) && isAdmin();
     }
 
@@ -652,10 +704,15 @@ service cloud.firestore {
       allow update: if isValidId(materialId)
         && isAdmin()
         && isValidStudyMaterial(incoming(), materialId)
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'chapterId', 'subjectId', 'courseId', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), materialId, ['id', 'topicId', 'chapterId', 'subjectId', 'courseId', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'chapterId', 'subjectId', 'courseId', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(materialId, ['id', 'topicId', 'chapterId', 'subjectId', 'courseId', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(materialId) && isAdmin();
     }
 
@@ -673,10 +730,15 @@ service cloud.firestore {
       allow update: if isValidId(questionId)
         && isAdmin()
         && isValidQuestion(incoming(), questionId)
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'chapterId', 'subjectId', 'examinationId', 'questionType', 'questionFormat', 'examCommission', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'isVerified', 'isPublished', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), questionId, ['id', 'topicId', 'chapterId', 'subjectId', 'examinationId', 'questionType', 'questionFormat', 'examCommission', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'isVerified', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'chapterId', 'subjectId', 'examinationId', 'questionType', 'questionFormat', 'examCommission', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'isVerified', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(questionId, ['id', 'topicId', 'chapterId', 'subjectId', 'examinationId', 'questionType', 'questionFormat', 'examCommission', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'isVerified', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(questionId) && isAdmin();
     }
 
@@ -694,10 +756,15 @@ service cloud.firestore {
       allow update: if isValidId(testId)
         && isAdmin()
         && isValidTestPaper(incoming(), testId)
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['examinationId', 'courseId', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), testId, ['id', 'examinationId', 'courseId', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['examinationId', 'courseId', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(testId, ['id', 'examinationId', 'courseId', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(testId) && isAdmin();
     }
 
@@ -807,10 +874,15 @@ service cloud.firestore {
       allow update: if isValidId(announcementId)
         && isAdmin()
         && isValidAnnouncement(incoming(), announcementId)
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'examinationId', 'isPinned', 'isPublished', 'publishedAt', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), announcementId, ['id', 'title', 'body', 'category', 'examinationId', 'isPinned', 'isPublished', 'publishedAt', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'examinationId', 'isPinned', 'isPublished', 'publishedAt', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(announcementId, ['id', 'title', 'body', 'category', 'examinationId', 'isPinned', 'isPublished', 'publishedAt', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(announcementId) && isAdmin();
     }
 
@@ -827,10 +899,15 @@ service cloud.firestore {
       allow update: if isValidId(entryId)
         && isAdmin()
         && isValidCurrentAffairs(incoming(), entryId)
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'scope', 'eventDate', 'subjectTag', 'isPublished', 'updatedAt']);
+        && (
+          (
+            hasCleanCreatedMeta(existing(), entryId, ['id', 'title', 'summary', 'scope', 'eventDate', 'subjectTag', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'scope', 'eventDate', 'subjectTag', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(entryId, ['id', 'title', 'summary', 'scope', 'eventDate', 'subjectTag', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        );
       allow delete: if isValidId(entryId) && isAdmin();
     }
 

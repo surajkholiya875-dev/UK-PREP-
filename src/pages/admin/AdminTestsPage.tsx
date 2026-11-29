@@ -11,6 +11,7 @@ import {
   clampString,
   deleteAdminEntity,
   fetchAllAdminCollection,
+  formatFirestoreErrorMessage,
   generateSafeId,
   upsertAdminEntity,
 } from '../../services/firestoreService';
@@ -43,6 +44,7 @@ export function AdminTestsPage() {
   const [selectedQids, setSelectedQids] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [previewTest, setPreviewTest] = useState<{
     title: string;
@@ -116,11 +118,11 @@ export function AdminTestsPage() {
         })
       );
       setQuestions(qs);
-      if (ex.length > 0 && !form.examinationId) {
-        setForm((p) => ({ ...p, examinationId: ex[0].id }));
+      if (ex.length > 0) {
+        setForm((p) => (p.examinationId ? p : { ...p, examinationId: ex[0].id }));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load practice assessments.');
+      setError(formatFirestoreErrorMessage(err, 'Unable to load practice assessments.'));
     } finally {
       setLoading(false);
     }
@@ -197,7 +199,7 @@ export function AdminTestsPage() {
     return null;
   };
 
-  const resetForm = () => {
+  const resetForm = (clearFeedback = false) => {
     setEditingId(null);
     setSelectedQids([]);
     setForm((p) => ({
@@ -211,6 +213,10 @@ export function AdminTestsPage() {
       negativeMarking: 0.25,
       isPublished: true,
     }));
+    if (clearFeedback) {
+      setError(null);
+      setNotice(null);
+    }
   };
 
   const handleAutoFillTopicMcqs = () => {
@@ -246,7 +252,19 @@ export function AdminTestsPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !form.examinationId) return;
+    if (saving) return;
+    if (!firebaseUser) {
+      setError('Admin session expired. Please sign in again.');
+      return;
+    }
+    if (!form.examinationId) {
+      setError('Select an Examination before saving.');
+      return;
+    }
+    if (form.title.trim().length < 2) {
+      setError('Assessment title must be at least 2 characters.');
+      return;
+    }
     if (selectedQids.length === 0) {
       setError('Select at least 1 question to include in this practice assessment.');
       return;
@@ -293,11 +311,11 @@ export function AdminTestsPage() {
         },
         isEdit
       );
-      setNotice(isEdit ? 'Practice assessment updated.' : 'Practice assessment created.');
-      resetForm();
       await loadData();
+      resetForm();
+      setNotice(isEdit ? 'Practice assessment updated.' : 'Practice assessment created.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save practice assessment.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to save practice assessment.'));
     } finally {
       setSaving(false);
     }
@@ -320,10 +338,10 @@ export function AdminTestsPage() {
         { ...t, isPublished: nextPublish },
         true
       );
-      setNotice(`Assessment "${t.title}" ${nextPublish ? 'published' : 'unpublished'}.`);
       await loadData();
+      setNotice(`Assessment "${t.title}" ${nextPublish ? 'published' : 'unpublished'}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update publication status.');
+      setError(formatFirestoreErrorMessage(err, 'Failed to update publication status.'));
     }
   };
 
@@ -451,7 +469,7 @@ export function AdminTestsPage() {
               {editingId && (
                 <button
                   type="button"
-                  onClick={resetForm}
+                  onClick={() => resetForm(true)}
                   className="text-xs text-ink-muted hover:text-ink inline-flex items-center gap-1"
                 >
                   <X className="w-3.5 h-3.5" /> Cancel
@@ -826,22 +844,38 @@ export function AdminTestsPage() {
                           <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px]">
                             <button
                               type="button"
+                              disabled={deletingId === t.id}
                               onClick={async () => {
-                                await deleteAdminEntity('tests', t.id);
-                                setConfirmDeleteId(null);
-                                setNotice('Assessment deleted.');
-                                if (editingId === t.id) resetForm();
-                                await loadData();
+                                setDeletingId(t.id);
+                                setError(null);
+                                setNotice(null);
+                                try {
+                                  await deleteAdminEntity('tests', t.id);
+                                  setConfirmDeleteId(null);
+                                  if (editingId === t.id) resetForm();
+                                  await loadData();
+                                  setNotice('Assessment deleted.');
+                                } catch (err) {
+                                  setError(
+                                    formatFirestoreErrorMessage(
+                                      err,
+                                      `Failed to delete "${t.title}".`
+                                    )
+                                  );
+                                } finally {
+                                  setDeletingId(null);
+                                }
                               }}
-                              className="font-semibold text-red-600 dark:text-red-400 hover:underline"
+                              className="font-semibold text-red-600 dark:text-red-400 hover:underline disabled:opacity-60"
                             >
-                              Confirm
+                              {deletingId === t.id ? 'Deleting...' : 'Confirm'}
                             </button>
                             <span className="text-ink-faint">/</span>
                             <button
                               type="button"
+                              disabled={deletingId === t.id}
                               onClick={() => setConfirmDeleteId(null)}
-                              className="text-ink-muted hover:text-ink"
+                              className="text-ink-muted hover:text-ink disabled:opacity-60"
                             >
                               Cancel
                             </button>
