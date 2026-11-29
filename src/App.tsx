@@ -61,6 +61,7 @@ export default function App() {
               <Route path="/student/dashboard" element={<StudentRoute><StudentDashboardPage /></StudentRoute>} />
               <Route path="/student/courses" element={<StudentRoute><MyCoursesPage /></StudentRoute>} />
               <Route path="/student/catalogue" element={<Navigate to="/student/courses" replace />} />
+              <Route path="/courses/:courseId/syllabus" element={<StudentRoute><UkpscSyllabusPage /></StudentRoute>} />
               <Route path="/student/courses/:courseId" element={<StudentRoute><CourseDetailPage /></StudentRoute>} />
               <Route path="/student/courses/:courseId/syllabus" element={<StudentRoute><UkpscSyllabusPage /></StudentRoute>} />
               <Route path="/student/courses/:courseId/subjects/:subjectId" element={<StudentRoute><StudentSubjectTopicsPage /></StudentRoute>} />

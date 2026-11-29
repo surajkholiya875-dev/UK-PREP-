@@ -150,9 +150,7 @@ export function CourseDetailPage() {
             </div>
           </div>
 
-          {(!exam ||
-            exam.category === 'UKPSC' ||
-            /ukpsc|ukpcs|upper\s*subordinate|state\s*civil/i.test(course.title)) && (
+          {!(exam?.category === 'UKSSSC' || exam?.category === 'UPSC') && (
             <Link
               to={`/student/courses/${encodeURIComponent(course.id)}/syllabus`}
               className="group block rounded-xl border-2 border-amber-400 bg-gradient-to-r from-slate-900 to-slate-800 p-6 shadow-sm transition hover:border-amber-300 focus:outline-none focus:ring-2 focus:ring-amber-400"

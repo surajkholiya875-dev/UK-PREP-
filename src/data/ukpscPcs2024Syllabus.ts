@@ -96,7 +96,7 @@ export const UKPSC_PRELIMS_PAPERS: SyllabusPaper[] = [
   {
     id: 'pre-paper-1',
     paperNumber: 'Paper I',
-    title: 'General Studies',
+    title: 'General Studies Paper I',
     subtitle: 'Objective Type · Merit-Determining Screening Paper',
     marks: 150,
     duration: '02 Hours',
@@ -480,8 +480,8 @@ export const UKPSC_PRELIMS_PAPERS: SyllabusPaper[] = [
   {
     id: 'pre-paper-2',
     paperNumber: 'Paper II',
-    title: 'General Aptitude Test (General Intelligence Test)',
-    subtitle: 'Objective Type · Qualifying Screening Paper (Minimum 33%)',
+    title: 'General Aptitude Test Paper II',
+    subtitle: 'General Intelligence Test · Objective Type · Qualifying Screening Paper (Minimum 33%)',
     marks: 150,
     duration: '02 Hours',
     questionsCount: 100,
@@ -567,8 +567,8 @@ export const UKPSC_MAINS_PAPERS: SyllabusPaper[] = [
   {
     id: 'mains-paper-1',
     paperNumber: 'Paper 1',
-    title: 'General Hindi (सामान्य हिन्दी)',
-    subtitle: 'Compulsory Written Language Paper · High School Level Syllabus',
+    title: 'General Hindi',
+    subtitle: 'सामान्य हिन्दी · Compulsory Written Language Paper · High School Level Syllabus',
     marks: 150,
     duration: '03 Hours',
     qualifyingRule: 'Mandatory to obtain minimum 35% marks (52.5 marks out of 150)',
@@ -689,8 +689,8 @@ export const UKPSC_MAINS_PAPERS: SyllabusPaper[] = [
   {
     id: 'mains-paper-2',
     paperNumber: 'Paper 2',
-    title: 'Essay (निबंध)',
-    subtitle: 'Three Sub-Sections (A, B, C) · 700–800 Words per Essay · 50 Marks Each',
+    title: 'Essay',
+    subtitle: 'निबंध · Three Sub-Sections (A, B, C) · 700–800 Words per Essay · 50 Marks Each',
     marks: 150,
     duration: '03 Hours',
     qualifyingRule: 'Compulsory written paper; candidates write 1 essay (700–800 words) from each sub-section A, B, and C',
@@ -760,7 +760,7 @@ export const UKPSC_MAINS_PAPERS: SyllabusPaper[] = [
   {
     id: 'mains-paper-3',
     paperNumber: 'Paper 3',
-    title: 'General Studies – I',
+    title: 'General Studies I',
     subtitle: 'Indian Heritage and Culture, History and Geography of the World and Society',
     marks: 200,
     duration: '03 Hours',
@@ -836,7 +836,7 @@ export const UKPSC_MAINS_PAPERS: SyllabusPaper[] = [
   {
     id: 'mains-paper-4',
     paperNumber: 'Paper 4',
-    title: 'General Studies – II',
+    title: 'General Studies II',
     subtitle: 'Governance, Constitution, Polity, Social Justice and International Relations',
     marks: 200,
     duration: '03 Hours',
@@ -919,7 +919,7 @@ export const UKPSC_MAINS_PAPERS: SyllabusPaper[] = [
   {
     id: 'mains-paper-5',
     paperNumber: 'Paper 5',
-    title: 'General Studies – III',
+    title: 'General Studies III',
     subtitle: 'Technology, Economic Development, Biodiversity, Environment, Security and Disaster Management',
     marks: 200,
     duration: '03 Hours',
@@ -1001,7 +1001,7 @@ export const UKPSC_MAINS_PAPERS: SyllabusPaper[] = [
   {
     id: 'mains-paper-6',
     paperNumber: 'Paper 6',
-    title: 'General Studies – IV',
+    title: 'General Studies IV',
     subtitle: 'Ethics, Integrity and Aptitude',
     marks: 200,
     duration: '03 Hours',
@@ -1065,7 +1065,7 @@ export const UKPSC_MAINS_PAPERS: SyllabusPaper[] = [
   {
     id: 'mains-paper-7',
     paperNumber: 'Paper 7',
-    title: 'General Studies – V',
+    title: 'General Studies V — Uttarakhand',
     subtitle: 'Knowledge of State of Uttarakhand (History, Society, Culture, Polity & Current Affairs)',
     marks: 200,
     duration: '03 Hours',
@@ -1141,7 +1141,7 @@ export const UKPSC_MAINS_PAPERS: SyllabusPaper[] = [
   {
     id: 'mains-paper-8',
     paperNumber: 'Paper 8',
-    title: 'General Studies – VI',
+    title: 'General Studies VI — Uttarakhand',
     subtitle: 'Knowledge of State of Uttarakhand (Geography, Economy, Disaster Management & Human Resource Development)',
     marks: 200,
     duration: '03 Hours',
