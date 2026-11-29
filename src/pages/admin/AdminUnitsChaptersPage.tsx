@@ -171,6 +171,13 @@ export function AdminUnitsChaptersPage() {
     const isEdit = Boolean(editingUnitId);
     const existingUnit = isEdit ? units.find((u) => u.id === editingUnitId) : undefined;
 
+    const validCourseIds = new Set(courses.map((c) => c.id));
+    const resolvedUnitCourseId =
+      (subj.courseId && validCourseIds.has(subj.courseId) ? subj.courseId : '') ||
+      subj.courseId ||
+      existingUnit?.courseId ||
+      '';
+
     try {
       await upsertAdminEntity<Unit>(
         'units',
@@ -178,7 +185,7 @@ export function AdminUnitsChaptersPage() {
         {
           id,
           subjectId: subj.id,
-          courseId: subj.courseId,
+          courseId: resolvedUnitCourseId,
           title: trimmedTitle,
           description: clampString(unitForm.description, 1500),
           sortOrder: Math.min(Math.max(0, Number(unitForm.sortOrder) || 0), 10000),
@@ -189,25 +196,23 @@ export function AdminUnitsChaptersPage() {
       );
 
       let cascaded = 0;
-      if (
-        isEdit &&
-        existingUnit &&
-        (existingUnit.subjectId !== subj.id || existingUnit.courseId !== subj.courseId)
-      ) {
+      if (isEdit && existingUnit) {
         const childChapters = chapters.filter((c) => c.unitId === id);
         const childChapterIds = new Set(childChapters.map((c) => c.id));
         for (const chap of childChapters) {
-          await upsertAdminEntity<Chapter>(
-            'chapters',
-            chap.id,
-            {
-              ...chap,
-              subjectId: subj.id,
-              courseId: subj.courseId,
-            },
-            true
-          );
-          cascaded += 1;
+          if (chap.subjectId !== subj.id || chap.courseId !== resolvedUnitCourseId) {
+            await upsertAdminEntity<Chapter>(
+              'chapters',
+              chap.id,
+              {
+                ...chap,
+                subjectId: subj.id,
+                courseId: resolvedUnitCourseId,
+              },
+              true
+            );
+            cascaded += 1;
+          }
         }
 
         const childTopics = topics.filter(
@@ -215,44 +220,50 @@ export function AdminUnitsChaptersPage() {
         );
         const childTopicIds = new Set(childTopics.map((t) => t.id));
         for (const topic of childTopics) {
-          await upsertAdminEntity<Topic>(
-            'topics',
-            topic.id,
-            {
-              ...topic,
-              subjectId: subj.id,
-              courseId: subj.courseId,
-            },
-            true
-          );
-          cascaded += 1;
+          if (topic.subjectId !== subj.id || topic.courseId !== resolvedUnitCourseId) {
+            await upsertAdminEntity<Topic>(
+              'topics',
+              topic.id,
+              {
+                ...topic,
+                subjectId: subj.id,
+                courseId: resolvedUnitCourseId,
+              },
+              true
+            );
+            cascaded += 1;
+          }
         }
 
         for (const material of materials.filter((m) => childTopicIds.has(m.topicId))) {
-          await upsertAdminEntity<StudyMaterial>(
-            'studyMaterials',
-            material.id,
-            {
-              ...material,
-              subjectId: subj.id,
-              courseId: subj.courseId,
-            },
-            true
-          );
-          cascaded += 1;
+          if (material.subjectId !== subj.id || material.courseId !== resolvedUnitCourseId) {
+            await upsertAdminEntity<StudyMaterial>(
+              'studyMaterials',
+              material.id,
+              {
+                ...material,
+                subjectId: subj.id,
+                courseId: resolvedUnitCourseId,
+              },
+              true
+            );
+            cascaded += 1;
+          }
         }
 
         for (const question of questions.filter((q) => childTopicIds.has(q.topicId))) {
-          await upsertAdminEntity<Question>(
-            'questions',
-            question.id,
-            {
-              ...question,
-              subjectId: subj.id,
-            },
-            true
-          );
-          cascaded += 1;
+          if (question.subjectId !== subj.id) {
+            await upsertAdminEntity<Question>(
+              'questions',
+              question.id,
+              {
+                ...question,
+                subjectId: subj.id,
+              },
+              true
+            );
+            cascaded += 1;
+          }
         }
       }
 
@@ -301,6 +312,15 @@ export function AdminUnitsChaptersPage() {
     const isEdit = Boolean(editingChapterId);
     const existingChapter = isEdit ? chapters.find((c) => c.id === editingChapterId) : undefined;
 
+    const validCourseIds = new Set(courses.map((c) => c.id));
+    const parentSubject = subjectById.get(unit.subjectId);
+    const candidateCourseIds = [parentSubject?.courseId, unit.courseId].filter((cid): cid is string =>
+      Boolean(cid)
+    );
+    const resolvedChapterCourseId =
+      candidateCourseIds.find((cid) => validCourseIds.has(cid)) || candidateCourseIds[0] || '';
+    const resolvedChapterSubjectId = unit.subjectId || existingChapter?.subjectId || '';
+
     try {
       await upsertAdminEntity<Chapter>(
         'chapters',
@@ -308,8 +328,8 @@ export function AdminUnitsChaptersPage() {
         {
           id,
           unitId: unit.id,
-          subjectId: unit.subjectId,
-          courseId: unit.courseId,
+          subjectId: resolvedChapterSubjectId,
+          courseId: resolvedChapterCourseId,
           title: trimmedTitle,
           summary: clampString(chapterForm.summary, 2000),
           sortOrder: Math.min(Math.max(0, Number(chapterForm.sortOrder) || 0), 10000),
@@ -320,59 +340,66 @@ export function AdminUnitsChaptersPage() {
       );
 
       let cascaded = 0;
-      if (
-        isEdit &&
-        existingChapter &&
-        (existingChapter.unitId !== unit.id ||
-          existingChapter.subjectId !== unit.subjectId ||
-          existingChapter.courseId !== unit.courseId)
-      ) {
+      if (isEdit && existingChapter) {
         const childTopics = topics.filter((t) => t.chapterId === id);
         const childTopicIds = new Set(childTopics.map((t) => t.id));
         for (const topic of childTopics) {
-          await upsertAdminEntity<Topic>(
-            'topics',
-            topic.id,
-            {
-              ...topic,
-              unitId: unit.id,
-              subjectId: unit.subjectId,
-              courseId: unit.courseId,
-            },
-            true
-          );
-          cascaded += 1;
+          if (
+            topic.unitId !== unit.id ||
+            topic.subjectId !== resolvedChapterSubjectId ||
+            topic.courseId !== resolvedChapterCourseId
+          ) {
+            await upsertAdminEntity<Topic>(
+              'topics',
+              topic.id,
+              {
+                ...topic,
+                unitId: unit.id,
+                subjectId: resolvedChapterSubjectId,
+                courseId: resolvedChapterCourseId,
+              },
+              true
+            );
+            cascaded += 1;
+          }
         }
 
         for (const material of materials.filter(
           (m) => m.chapterId === id || childTopicIds.has(m.topicId)
         )) {
-          await upsertAdminEntity<StudyMaterial>(
-            'studyMaterials',
-            material.id,
-            {
-              ...material,
-              subjectId: unit.subjectId,
-              courseId: unit.courseId,
-            },
-            true
-          );
-          cascaded += 1;
+          if (
+            material.subjectId !== resolvedChapterSubjectId ||
+            material.courseId !== resolvedChapterCourseId
+          ) {
+            await upsertAdminEntity<StudyMaterial>(
+              'studyMaterials',
+              material.id,
+              {
+                ...material,
+                subjectId: resolvedChapterSubjectId,
+                courseId: resolvedChapterCourseId,
+              },
+              true
+            );
+            cascaded += 1;
+          }
         }
 
         for (const question of questions.filter(
           (q) => q.chapterId === id || childTopicIds.has(q.topicId)
         )) {
-          await upsertAdminEntity<Question>(
-            'questions',
-            question.id,
-            {
-              ...question,
-              subjectId: unit.subjectId,
-            },
-            true
-          );
-          cascaded += 1;
+          if (question.subjectId !== resolvedChapterSubjectId) {
+            await upsertAdminEntity<Question>(
+              'questions',
+              question.id,
+              {
+                ...question,
+                subjectId: resolvedChapterSubjectId,
+              },
+              true
+            );
+            cascaded += 1;
+          }
         }
       }
 

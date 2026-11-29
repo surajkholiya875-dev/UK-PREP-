@@ -277,9 +277,29 @@ export function AdminTestsPage() {
       }
     }
 
+    const validCourseIds = new Set(courses.map((c) => c.id));
     const selectedTopic = form.topicId ? topicMap.get(form.topicId) : undefined;
-    const resolvedSubjectId = selectedTopic?.subjectId || form.subjectId || '';
-    const resolvedCourseId = selectedTopic?.courseId || '';
+    const selectedTopicChap = selectedTopic ? chapterMap.get(selectedTopic.chapterId) : undefined;
+    const selectedTopicUnit = selectedTopic
+      ? unitMap.get(selectedTopic.unitId || selectedTopicChap?.unitId || '')
+      : undefined;
+    const resolvedSubjectId =
+      selectedTopic?.subjectId ||
+      selectedTopicChap?.subjectId ||
+      selectedTopicUnit?.subjectId ||
+      form.subjectId ||
+      '';
+    const resolvedSubject = resolvedSubjectId ? subjectMap.get(resolvedSubjectId) : undefined;
+    const candidateCourseIds = [
+      resolvedSubject?.courseId,
+      selectedTopic?.courseId,
+      selectedTopicUnit?.courseId,
+      selectedTopicChap?.courseId,
+    ].filter((cid): cid is string => Boolean(cid));
+    const resolvedCourseId =
+      candidateCourseIds.find((cid) => validCourseIds.has(cid)) ||
+      candidateCourseIds[0] ||
+      '';
 
     const isEdit = Boolean(editingId);
     const id = editingId ?? generateSafeId('tst');
@@ -491,12 +511,17 @@ export function AdminTestsPage() {
                   emptyTopicLabel="Multi-Topic / Subject Mock"
                   onChange={({ topicId, subjectId }) => {
                     const nextTopic = topicId ? topicMap.get(topicId) : undefined;
-                    const nextCourse = nextTopic ? courses.find((c) => c.id === nextTopic.courseId) : undefined;
+                    const nextSubj = subjectId ? subjectMap.get(subjectId) : undefined;
+                    const resolvedCid = nextSubj?.courseId || nextTopic?.courseId || '';
+                    const nextCourse = resolvedCid ? courses.find((c) => c.id === resolvedCid) : undefined;
                     setForm((p) => ({
                       ...p,
                       topicId,
                       subjectId,
-                      examinationId: nextCourse?.examinationId || p.examinationId,
+                      examinationId:
+                        nextCourse?.examinationId ||
+                        nextSubj?.examinationId ||
+                        p.examinationId,
                     }));
                   }}
                 />

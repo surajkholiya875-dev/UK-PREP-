@@ -234,7 +234,7 @@ export function prepareAdminImportRecord(
     }
 
     case 'subjects': {
-      const courseId = asTrimmedString(raw.courseId);
+      const courseId = asTrimmedString(raw.courseId) || asTrimmedString(raw.parentCourseId);
       const examinationId = asTrimmedString(raw.examinationId);
       const title = asTrimmedString(raw.title).slice(0, 160);
       const rawScope = asTrimmedString(raw.scope);
@@ -266,7 +266,7 @@ export function prepareAdminImportRecord(
 
     case 'units': {
       const subjectId = asTrimmedString(raw.subjectId);
-      const courseId = asTrimmedString(raw.courseId);
+      const courseId = asTrimmedString(raw.courseId) || asTrimmedString(raw.parentCourseId);
       const title = asTrimmedString(raw.title).slice(0, 180);
       if (!VALID_ID_REGEX.test(subjectId)) errors.push('Invalid subjectId.');
       else if (!isKnownOrIncomingId(subjectId, 'subjects', ctx)) {
@@ -295,7 +295,7 @@ export function prepareAdminImportRecord(
     case 'chapters': {
       const unitId = asTrimmedString(raw.unitId);
       const subjectId = asTrimmedString(raw.subjectId);
-      const courseId = asTrimmedString(raw.courseId);
+      const courseId = asTrimmedString(raw.courseId) || asTrimmedString(raw.parentCourseId);
       const title = asTrimmedString(raw.title).slice(0, 180);
       if (!VALID_ID_REGEX.test(unitId)) errors.push('Invalid unitId.');
       else if (!isKnownOrIncomingId(unitId, 'units', ctx)) {
@@ -327,7 +327,7 @@ export function prepareAdminImportRecord(
       const chapterId = asTrimmedString(raw.chapterId);
       const unitId = asTrimmedString(raw.unitId);
       const subjectId = asTrimmedString(raw.subjectId);
-      const courseId = asTrimmedString(raw.courseId);
+      const courseId = asTrimmedString(raw.courseId) || asTrimmedString(raw.parentCourseId);
       const title = asTrimmedString(raw.title).slice(0, 180);
       if (!VALID_ID_REGEX.test(chapterId)) errors.push('Invalid chapterId.');
       else if (!isKnownOrIncomingId(chapterId, 'chapters', ctx)) {
@@ -361,7 +361,7 @@ export function prepareAdminImportRecord(
       const topicId = asTrimmedString(raw.topicId);
       const chapterId = asTrimmedString(raw.chapterId);
       const subjectId = asTrimmedString(raw.subjectId);
-      const courseId = asTrimmedString(raw.courseId);
+      const courseId = asTrimmedString(raw.courseId) || asTrimmedString(raw.parentCourseId);
       const title = asTrimmedString(raw.title).slice(0, 200);
       const rawType = asTrimmedString(raw.materialType);
       const materialType: MaterialType =
@@ -519,7 +519,7 @@ export function prepareAdminImportRecord(
         errors.push(`Parent examination "${examinationId}" does not exist in Firestore or this archive.`);
       }
       if (title.length < 2) errors.push('Test title must be at least 2 characters.');
-      const courseId = asOptionalTrimmedString(raw.courseId, 128);
+      const courseId = asOptionalTrimmedString(raw.courseId ?? raw.parentCourseId, 128);
       const subjectId = asOptionalTrimmedString(raw.subjectId, 128);
       const topicId = asOptionalTrimmedString(raw.topicId, 128);
       return {

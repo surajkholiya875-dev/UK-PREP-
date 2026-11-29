@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { GitMerge, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, GitMerge, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { OrphanedCourseRepairCard } from '../../components/admin/OrphanedCourseRepairCard';
 import { UnassignedSubjectRepairCard } from '../../components/admin/UnassignedSubjectRepairCard';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { ADMIN_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
+import { discoverPrimaryUkpcsCourse } from '../../lib/courseRelationshipRepair';
 import {
   buildSubjectConsolidationPlan,
   CANONICAL_SUBJECT_PRESETS,
@@ -98,10 +100,12 @@ export function AdminSubjectsPage() {
       setQuestions(qs);
       setTests(tsts);
       if (sortedCourses.length > 0) {
+        const preferredCourse =
+          discoverPrimaryUkpcsCourse(sortedCourses, sortedExams, sortedSubs) ?? sortedCourses[0];
         setForm((prev) =>
-          prev.courseId ? prev : { ...prev, courseId: sortedCourses[0].id }
+          prev.courseId ? prev : { ...prev, courseId: preferredCourse.id }
         );
-        setSelectedExaminationId((prev) => prev || sortedCourses[0].examinationId);
+        setSelectedExaminationId((prev) => prev || preferredCourse.examinationId);
       }
     } catch (err) {
       setError(formatFirestoreErrorMessage(err, 'Unable to load subjects.'));
@@ -120,15 +124,20 @@ export function AdminSubjectsPage() {
     clearFeedback?: boolean;
     nextSortOrder?: number;
   }) => {
+    const preferredCourse = discoverPrimaryUkpcsCourse(courses, examinations, subjects);
     const targetExamId =
-      options?.defaultExamId ?? (selectedExaminationId || courses[0]?.examinationId || '');
+      options?.defaultExamId ??
+      (selectedExaminationId || preferredCourse?.examinationId || courses[0]?.examinationId || '');
     const matchingCourse =
       courses.find((c) => c.id === options?.defaultCourseId) ||
+      (preferredCourse && (!targetExamId || preferredCourse.examinationId === targetExamId)
+        ? preferredCourse
+        : undefined) ||
       courses.find((c) => c.examinationId === targetExamId) ||
       courses[0];
 
     setEditingId(null);
-    if (targetExamId) {
+    if (targetExamId !== undefined) {
       setSelectedExaminationId(targetExamId);
     }
     setForm({
@@ -355,16 +364,18 @@ export function AdminSubjectsPage() {
       );
 
       let cascaded = 0;
-      if (isEdit && existingSubject && existingSubject.courseId !== parentCourse.id) {
+      if (isEdit && existingSubject) {
         const subjectUnits = units.filter((u) => u.subjectId === id);
         for (const unit of subjectUnits) {
-          await upsertAdminEntity<Unit>(
-            'units',
-            unit.id,
-            { ...unit, courseId: parentCourse.id },
-            true
-          );
-          cascaded += 1;
+          if (unit.courseId !== parentCourse.id) {
+            await upsertAdminEntity<Unit>(
+              'units',
+              unit.id,
+              { ...unit, courseId: parentCourse.id },
+              true
+            );
+            cascaded += 1;
+          }
         }
         const unitIds = new Set(subjectUnits.map((u) => u.id));
 
@@ -372,13 +383,15 @@ export function AdminSubjectsPage() {
           (c) => c.subjectId === id || (Boolean(c.unitId) && unitIds.has(c.unitId))
         );
         for (const chapter of subjectChapters) {
-          await upsertAdminEntity<Chapter>(
-            'chapters',
-            chapter.id,
-            { ...chapter, courseId: parentCourse.id },
-            true
-          );
-          cascaded += 1;
+          if (chapter.courseId !== parentCourse.id) {
+            await upsertAdminEntity<Chapter>(
+              'chapters',
+              chapter.id,
+              { ...chapter, courseId: parentCourse.id },
+              true
+            );
+            cascaded += 1;
+          }
         }
         const chapterIds = new Set(subjectChapters.map((c) => c.id));
 
@@ -389,26 +402,44 @@ export function AdminSubjectsPage() {
             (Boolean(t.chapterId) && chapterIds.has(t.chapterId))
         );
         for (const topic of subjectTopics) {
-          await upsertAdminEntity<Topic>(
-            'topics',
-            topic.id,
-            { ...topic, courseId: parentCourse.id },
-            true
-          );
-          cascaded += 1;
+          if (topic.courseId !== parentCourse.id) {
+            await upsertAdminEntity<Topic>(
+              'topics',
+              topic.id,
+              { ...topic, courseId: parentCourse.id },
+              true
+            );
+            cascaded += 1;
+          }
         }
         const topicIds = new Set(subjectTopics.map((t) => t.id));
 
         for (const material of materials.filter(
           (m) => m.subjectId === id || topicIds.has(m.topicId)
         )) {
-          await upsertAdminEntity<StudyMaterial>(
-            'studyMaterials',
-            material.id,
-            { ...material, courseId: parentCourse.id },
-            true
-          );
-          cascaded += 1;
+          if (material.courseId !== parentCourse.id) {
+            await upsertAdminEntity<StudyMaterial>(
+              'studyMaterials',
+              material.id,
+              { ...material, courseId: parentCourse.id },
+              true
+            );
+            cascaded += 1;
+          }
+        }
+
+        for (const test of tests.filter(
+          (tst) => tst.subjectId === id || (tst.topicId ? topicIds.has(tst.topicId) : false)
+        )) {
+          if (test.courseId !== parentCourse.id) {
+            await upsertAdminEntity<TestPaper>(
+              'tests',
+              test.id,
+              { ...test, courseId: parentCourse.id },
+              true
+            );
+            cascaded += 1;
+          }
         }
       }
 
@@ -494,9 +525,24 @@ export function AdminSubjectsPage() {
   const fallbackSelectedCourse = courseOptionMissingFromExam
     ? courses.find((c) => c.id === form.courseId)
     : undefined;
+  const selectedCourseExistsInDb = Boolean(form.courseId) && courses.some((c) => c.id === form.courseId);
+  const suggestedValidCourse = useMemo(() => {
+    const ukpcs = discoverPrimaryUkpcsCourse(courses, examinations, subjects);
+    if (selectedExaminationId) {
+      if (ukpcs && ukpcs.examinationId === selectedExaminationId) return ukpcs;
+      return courses.find((c) => c.examinationId === selectedExaminationId) ?? ukpcs ?? courses[0] ?? null;
+    }
+    return ukpcs ?? courses[0] ?? null;
+  }, [courses, examinations, subjects, selectedExaminationId]);
 
   const visibleSubjects = selectedExaminationId
-    ? subjects.filter((subject) => subject.examinationId === selectedExaminationId)
+    ? subjects.filter((subject) => {
+        const crs = courses.find((c) => c.id === subject.courseId);
+        return (
+          subject.examinationId === selectedExaminationId ||
+          crs?.examinationId === selectedExaminationId
+        );
+      })
     : subjects;
 
   const topicCountBySubjectId = useMemo(() => {
@@ -524,6 +570,21 @@ export function AdminSubjectsPage() {
       <div className="space-y-6">
         {notice && <SuccessBanner message={notice} />}
         {error && <ErrorState message={error} onRetry={() => void loadData()} />}
+
+        {!loading && (
+          <OrphanedCourseRepairCard
+            examinations={examinations}
+            courses={courses}
+            subjects={subjects}
+            units={units}
+            chapters={chapters}
+            topics={topics}
+            studyMaterials={materials}
+            questions={questions}
+            tests={tests}
+            onRefresh={loadData}
+          />
+        )}
 
         {!loading && (
           <UnassignedSubjectRepairCard
@@ -689,10 +750,34 @@ export function AdminSubjectsPage() {
                     )}
                     {examinationCourses.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.title}
+                        {c.title} ({c.id})
                       </option>
                     ))}
                   </select>
+                  {Boolean(form.courseId) && !selectedCourseExistsInDb && (
+                    <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-800 dark:text-amber-200 space-y-1.5">
+                      <div className="flex items-start gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          This subject currently references a non-existent course ID (
+                          <code className="font-mono font-semibold">{form.courseId}</code>). Select a valid parent course above before saving.
+                        </span>
+                      </div>
+                      {suggestedValidCourse && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedExaminationId(suggestedValidCourse.examinationId);
+                            setForm((p) => ({ ...p, courseId: suggestedValidCourse.id }));
+                            setError(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-panel px-2 py-1 font-semibold text-accent-text hover:border-accent"
+                        >
+                          Use {suggestedValidCourse.title} ({suggestedValidCourse.id})
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -884,15 +969,29 @@ export function AdminSubjectsPage() {
                     <div
                       key={s.id}
                       className={`p-4 flex items-start justify-between gap-4 transition-colors ${
-                        isEditingThis ? 'bg-accent/5' : ''
+                        isEditingThis ? 'bg-accent/5' : !crs ? 'bg-amber-500/5' : ''
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-mono text-accent-text">
-                          {crs?.title || s.courseId} ·{' '}
-                          {s.scope === 'uttarakhand' ? 'Uttarakhand' : 'General'} · #{s.sortOrder} ·{' '}
-                          {topicCount} topic{topicCount === 1 ? '' : 's'} ·{' '}
-                          {s.isPublished ? 'Published' : 'Draft'}
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono text-accent-text">
+                          {crs ? (
+                            <span>{crs.title}</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                              <AlertTriangle className="w-3 h-3" />
+                              Missing Course ({s.courseId || 'empty'})
+                            </span>
+                          )}
+                          <span>·</span>
+                          <span>{s.scope === 'uttarakhand' ? 'Uttarakhand' : 'General'}</span>
+                          <span>·</span>
+                          <span>#{s.sortOrder}</span>
+                          <span>·</span>
+                          <span>
+                            {topicCount} topic{topicCount === 1 ? '' : 's'}
+                          </span>
+                          <span>·</span>
+                          <span>{s.isPublished ? 'Published' : 'Draft'}</span>
                         </div>
                         <h3 className="mt-1 text-sm font-semibold text-ink">{s.title}</h3>
                         {s.description && (
@@ -907,11 +1006,14 @@ export function AdminSubjectsPage() {
                           aria-label={`Edit ${s.title}`}
                           onClick={() => {
                             const parentCourse = courses.find((c) => c.id === s.courseId);
+                            const examHasCourses = Boolean(
+                              s.examinationId &&
+                                examinations.some((ex) => ex.id === s.examinationId) &&
+                                courses.some((c) => c.examinationId === s.examinationId)
+                            );
                             const resolvedExamId =
                               parentCourse?.examinationId ||
-                              s.examinationId ||
-                              examinations[0]?.id ||
-                              '';
+                              (examHasCourses ? s.examinationId : '');
                             setEditingId(s.id);
                             setSelectedExaminationId(resolvedExamId);
                             setForm({

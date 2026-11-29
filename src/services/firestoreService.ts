@@ -58,14 +58,26 @@ function mapSnapshotDocs<T>(
 ): T[] {
   return docs.map((d) => {
     const data = (d.data() ?? {}) as Record<string, unknown>;
-    return { ...data, id: d.id } as T;
+    const legacyParentCourseId =
+      typeof data.parentCourseId === 'string' ? data.parentCourseId.trim() : '';
+    const existingCourseId =
+      typeof data.courseId === 'string' ? data.courseId.trim() : '';
+    return {
+      ...data,
+      ...(existingCourseId
+        ? { courseId: existingCourseId }
+        : legacyParentCourseId
+          ? { courseId: legacyParentCourseId }
+          : {}),
+      id: d.id,
+    } as T;
   });
 }
 
 function stripUndefinedFields(obj: Record<string, unknown>): Record<string, unknown> {
   const cleaned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
-    if (value !== undefined) {
+    if (value !== undefined && key !== 'parentCourseId') {
       cleaned[key] = value;
     }
   }
@@ -415,8 +427,9 @@ export async function batchUpsertAdminEntities(
       for (const op of chunk) {
         const ref = doc(db, op.collectionName, op.id);
         lastPath = `${op.collectionName}/${op.id}`;
+        const cleanPayload = stripUndefinedFields(op.payload as Record<string, unknown>);
         if (op.isEdit) {
-          const updatePayload = { ...op.payload } as Record<string, unknown>;
+          const updatePayload = { ...cleanPayload };
           delete updatePayload.id;
           delete updatePayload.createdBy;
           delete updatePayload.createdAt;
@@ -424,7 +437,8 @@ export async function batchUpsertAdminEntities(
           batch.update(ref, updatePayload);
         } else {
           batch.set(ref, {
-            ...op.payload,
+            ...cleanPayload,
+            id: op.id,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -502,8 +516,9 @@ export async function resilientBatchUpsertAdminEntities(
 
     for (const op of chunk) {
       const ref = doc(db, op.collectionName, op.id);
+      const cleanPayload = stripUndefinedFields(op.payload as Record<string, unknown>);
       if (op.isEdit) {
-        const updatePayload = { ...op.payload } as Record<string, unknown>;
+        const updatePayload = { ...cleanPayload };
         delete updatePayload.id;
         delete updatePayload.createdBy;
         delete updatePayload.createdAt;
@@ -511,7 +526,8 @@ export async function resilientBatchUpsertAdminEntities(
         batch.update(ref, updatePayload);
       } else {
         batch.set(ref, {
-          ...op.payload,
+          ...cleanPayload,
+          id: op.id,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });

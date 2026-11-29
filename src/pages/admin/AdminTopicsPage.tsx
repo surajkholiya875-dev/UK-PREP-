@@ -486,8 +486,17 @@ export function AdminTopicsPage() {
           const resolvedSubjectId =
             topic.subjectId || chap?.subjectId || unit?.subjectId || '';
           const subject = subjectById.get(resolvedSubjectId);
+          const candidateCourseIds = [
+            subject?.courseId,
+            topic.courseId,
+            unit?.courseId,
+            chap?.courseId,
+            fallbackCourseId,
+          ].filter((cid): cid is string => Boolean(cid));
           const resolvedCourseId =
-            topic.courseId || chap?.courseId || unit?.courseId || subject?.courseId || fallbackCourseId;
+            candidateCourseIds.find((cid) => courseById.has(cid)) ||
+            candidateCourseIds[0] ||
+            '';
           const resolvedCourse = courseById.get(resolvedCourseId);
           const candidateExamId =
             subject?.examinationId || resolvedCourse?.examinationId || fallbackExamId;
@@ -837,9 +846,19 @@ export function AdminTopicsPage() {
       setError('Topic title must be at least 2 characters.');
       return;
     }
+    const validCourseIds = new Set(courses.map((c) => c.id));
     const parentUnit = unitById.get(chap.unitId);
     const resolvedSubjectId = chap.subjectId || parentUnit?.subjectId || selectedSubjectId;
-    const resolvedCourseId = chap.courseId || parentUnit?.courseId || '';
+    const parentSubject = subjectById.get(resolvedSubjectId);
+    const candidateCourseIds = [
+      parentSubject?.courseId,
+      parentUnit?.courseId,
+      chap.courseId,
+    ].filter((cid): cid is string => Boolean(cid));
+    const resolvedCourseId =
+      candidateCourseIds.find((cid) => validCourseIds.has(cid)) ||
+      candidateCourseIds[0] ||
+      '';
 
     setSaving(true);
     setError(null);
@@ -868,40 +887,58 @@ export function AdminTopicsPage() {
       );
 
       let cascaded = 0;
-      if (
-        isEdit &&
-        existingTopic &&
-        (existingTopic.chapterId !== chap.id ||
-          existingTopic.subjectId !== resolvedSubjectId ||
-          existingTopic.courseId !== resolvedCourseId)
-      ) {
+      if (isEdit && existingTopic) {
         for (const material of materials.filter((m) => m.topicId === id)) {
-          await upsertAdminEntity<StudyMaterial>(
-            'studyMaterials',
-            material.id,
-            {
-              ...material,
-              chapterId: chap.id,
-              subjectId: resolvedSubjectId,
-              courseId: resolvedCourseId,
-            },
-            true
-          );
-          cascaded += 1;
+          if (
+            material.chapterId !== chap.id ||
+            material.subjectId !== resolvedSubjectId ||
+            material.courseId !== resolvedCourseId
+          ) {
+            await upsertAdminEntity<StudyMaterial>(
+              'studyMaterials',
+              material.id,
+              {
+                ...material,
+                chapterId: chap.id,
+                subjectId: resolvedSubjectId,
+                courseId: resolvedCourseId,
+              },
+              true
+            );
+            cascaded += 1;
+          }
         }
 
         for (const question of questions.filter((q) => q.topicId === id)) {
-          await upsertAdminEntity<Question>(
-            'questions',
-            question.id,
-            {
-              ...question,
-              chapterId: chap.id,
-              subjectId: resolvedSubjectId,
-            },
-            true
-          );
-          cascaded += 1;
+          if (question.chapterId !== chap.id || question.subjectId !== resolvedSubjectId) {
+            await upsertAdminEntity<Question>(
+              'questions',
+              question.id,
+              {
+                ...question,
+                chapterId: chap.id,
+                subjectId: resolvedSubjectId,
+              },
+              true
+            );
+            cascaded += 1;
+          }
+        }
+
+        for (const test of tests.filter((tst) => tst.topicId === id)) {
+          if (test.subjectId !== resolvedSubjectId || test.courseId !== resolvedCourseId) {
+            await upsertAdminEntity<TestPaper>(
+              'tests',
+              test.id,
+              {
+                ...test,
+                subjectId: resolvedSubjectId,
+                courseId: resolvedCourseId,
+              },
+              true
+            );
+            cascaded += 1;
+          }
         }
       }
 

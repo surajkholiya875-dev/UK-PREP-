@@ -16,7 +16,7 @@ import {
   generateSafeId,
   upsertAdminEntity,
 } from '../../services/firestoreService';
-import { Chapter, MaterialType, StudyMaterial, Subject, Topic, Unit } from '../../types/academic';
+import { Chapter, Course, MaterialType, StudyMaterial, Subject, Topic, Unit } from '../../types/academic';
 
 export function AdminStudyMaterialsPage() {
   const { firebaseUser } = useAuth();
@@ -29,6 +29,7 @@ export function AdminStudyMaterialsPage() {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [units, setUnits] = useState<Unit[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [courses, setCourses] = useState<Course[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [previewMaterial, setPreviewMaterial] = useState<{
     title: string;
@@ -60,12 +61,13 @@ export function AdminStudyMaterialsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [mats, tpcs, chps, unt, subjs] = await Promise.all([
+      const [mats, tpcs, chps, unt, subjs, crs] = await Promise.all([
         fetchAllAdminCollection<StudyMaterial>('studyMaterials'),
         fetchAllAdminCollection<Topic>('topics'),
         fetchAllAdminCollection<Chapter>('chapters'),
         fetchAllAdminCollection<Unit>('units'),
         fetchAllAdminCollection<Subject>('subjects'),
+        fetchAllAdminCollection<Course>('courses'),
       ]);
       const subjectMap = new Map(subjs.map((s) => [s.id, s]));
       const unitMap = new Map(unt.map((u) => [u.id, u]));
@@ -92,6 +94,7 @@ export function AdminStudyMaterialsPage() {
       setTopics(sortedTopics);
       setChapters(chps);
       setUnits(unt);
+      setCourses(crs);
       setSubjects(
         [...subjs].sort(
           (a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder) || compareNaturalText(a.title, b.title)
@@ -164,10 +167,21 @@ export function AdminStudyMaterialsPage() {
       return;
     }
 
+    const validCourseIds = new Set(courses.map((c) => c.id));
     const chapter = chapterMap.get(topic.chapterId);
     const unit = unitMap.get(topic.unitId || chapter?.unitId || '');
     const resolvedSubjectId = topic.subjectId || chapter?.subjectId || unit?.subjectId || '';
-    const resolvedCourseId = topic.courseId || chapter?.courseId || unit?.courseId || '';
+    const parentSubject = subjectMap.get(resolvedSubjectId);
+    const candidateCourseIds = [
+      parentSubject?.courseId,
+      topic.courseId,
+      unit?.courseId,
+      chapter?.courseId,
+    ].filter((cid): cid is string => Boolean(cid));
+    const resolvedCourseId =
+      candidateCourseIds.find((cid) => validCourseIds.has(cid)) ||
+      candidateCourseIds[0] ||
+      '';
 
     const id = editingId ?? generateSafeId('mat');
     const isEdit = Boolean(editingId);
