@@ -25,6 +25,7 @@ import { StudentTopicDetailPage } from './pages/student/StudentTopicDetailPage';
 import { StudentTopicsPage } from './pages/student/StudentTopicsPage';
 import { TestRunnerPage } from './pages/student/TestRunnerPage';
 import { TestsListPage } from './pages/student/TestsListPage';
+import { UkpscSyllabusPage } from './pages/student/UkpscSyllabusPage';
 
 // Admin Pages
 import { AdminAnnouncementsPage } from './pages/admin/AdminAnnouncementsPage';
@@ -61,8 +62,10 @@ export default function App() {
               <Route path="/student/courses" element={<StudentRoute><MyCoursesPage /></StudentRoute>} />
               <Route path="/student/catalogue" element={<Navigate to="/student/courses" replace />} />
               <Route path="/student/courses/:courseId" element={<StudentRoute><CourseDetailPage /></StudentRoute>} />
+              <Route path="/student/courses/:courseId/syllabus" element={<StudentRoute><UkpscSyllabusPage /></StudentRoute>} />
               <Route path="/student/courses/:courseId/subjects/:subjectId" element={<StudentRoute><StudentSubjectTopicsPage /></StudentRoute>} />
               <Route path="/student/courses/:courseId/subjects/:subjectId/topics/:topicId" element={<StudentRoute><StudentTopicDetailPage /></StudentRoute>} />
+              <Route path="/student/ukpsc-syllabus" element={<StudentRoute><UkpscSyllabusPage /></StudentRoute>} />
               <Route path="/student/syllabus" element={<StudentRoute><SyllabusNavigatorPage /></StudentRoute>} />
               <Route path="/student/syllabus/:subjectId" element={<StudentRoute><StudentSubjectTopicsPage /></StudentRoute>} />
               <Route path="/student/syllabus/:subjectId/topics/:topicId" element={<StudentRoute><StudentTopicDetailPage /></StudentRoute>} />

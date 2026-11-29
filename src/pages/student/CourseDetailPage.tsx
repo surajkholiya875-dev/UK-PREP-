@@ -150,19 +150,29 @@ export function CourseDetailPage() {
             </div>
           </div>
 
-          <Link
-            to="/student/syllabus"
-            className="group block rounded-xl border-2 border-amber-400 bg-gradient-to-r from-slate-900 to-slate-800 p-6 shadow-sm transition hover:border-amber-300 focus:outline-none focus:ring-2 focus:ring-amber-400"
-          >
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-[0.16em] text-amber-300">Start here</div>
-                <h3 className="mt-2 text-xl font-bold text-white">UKPSC Syllabus</h3>
-                <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-200">View the exam syllabus and use it as your roadmap before opening subject-wise topics and study material.</p>
+          {(!exam ||
+            exam.category === 'UKPSC' ||
+            /ukpsc|ukpcs|upper\s*subordinate|state\s*civil/i.test(course.title)) && (
+            <Link
+              to={`/student/courses/${encodeURIComponent(course.id)}/syllabus`}
+              className="group block rounded-xl border-2 border-amber-400 bg-gradient-to-r from-slate-900 to-slate-800 p-6 shadow-sm transition hover:border-amber-300 focus:outline-none focus:ring-2 focus:ring-amber-400"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-[0.16em] text-amber-300">
+                    Start here · UKPSC PCS 2024
+                  </div>
+                  <h3 className="mt-2 text-xl font-bold text-white">UKPSC Syllabus</h3>
+                  <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-200">
+                    Official UKPSC Uttarakhand Combined State Civil / Upper Subordinate Services (PCS) 2024 syllabus — Prelims, all 8 compulsory Mains papers, Interview &amp; Examination Scheme.
+                  </p>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 group-hover:bg-amber-300">
+                  Open syllabus <ChevronRight className="h-4 w-4" />
+                </span>
               </div>
-              <span className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 group-hover:bg-amber-300">Open syllabus <ChevronRight className="h-4 w-4" /></span>
-            </div>
-          </Link>
+            </Link>
+          )}
 
           <SubjectCardsSection
             subjects={subjects}
