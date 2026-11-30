@@ -448,7 +448,7 @@ export function UkpscSyllabusPage() {
     parsedDynamicStages.find((s) => s.id === dynamicStageId) ?? parsedDynamicStages[0] ?? null;
 
   const effectivePageTitle = useUkpscBuiltInView
-    ? 'UKPSC PCS — Official Examination Syllabus'
+    ? UKPSC_PCS_2024_METADATA.pageHeading
     : `${courseTitle || 'Examination'} — Official Syllabus`;
 
   return (
@@ -468,7 +468,7 @@ export function UkpscSyllabusPage() {
       }
     >
       <div className="space-y-6">
-        {/* Time-Based Syllabus Version Switcher (whenever version history exists) */}
+        {/* Time-Based Syllabus Version Switcher (whenever custom/archived versions exist) */}
         {courseId && (versionsForCourse.length > 0 || isUkpcsBaselineCourse) && (
           <div className="bg-panel border border-edge rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-ink-muted">
@@ -486,7 +486,7 @@ export function UkpscSyllabusPage() {
                       : 'border-edge bg-field text-ink-muted hover:border-amber-400/60 hover:text-ink'
                   }`}
                 >
-                  UKPSC PCS 2024 (Official Full Tree)
+                  Official UKPSC Syllabus
                 </button>
               )}
               {versionsForCourse
@@ -544,7 +544,7 @@ export function UkpscSyllabusPage() {
                         {(selectedCustomVersion?.verificationStatus ??
                           currentMeta?.verificationStatus) === 'verified'
                           ? 'Official Syllabus Verified'
-                          : 'Syllabus verification pending'}
+                          : 'Syllabus Verification Pending'}
                       </span>
                       {(selectedCustomVersion?.notificationNumber ||
                         currentMeta?.syllabusNotificationNo) && (
@@ -643,7 +643,7 @@ export function UkpscSyllabusPage() {
               {parsedDynamicStages.length === 0 ? (
                 <section className="bg-panel border border-amber-500/40 rounded-xl p-6 space-y-3">
                   <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-                    Syllabus verification pending
+                    Syllabus Verification Pending
                   </div>
                   <h3 className="text-base font-bold text-ink">
                     Detailed topic-wise syllabus for this recruitment is awaiting official upload
@@ -800,26 +800,12 @@ export function UkpscSyllabusPage() {
         <section className="bg-panel border border-edge rounded-xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
             <div className="space-y-2 max-w-3xl">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted">
-                <span className="font-semibold text-amber-400">
-                  {UKPSC_PCS_2024_METADATA.versionLabel}
-                </span>
-                <span aria-hidden="true">·</span>
+              <div className="text-xs text-ink-muted">
                 <span>{UKPSC_PCS_2024_METADATA.examName}</span>
-                <span aria-hidden="true">·</span>
-                <a
-                  href={UKPSC_PCS_2024_METADATA.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-ink hover:text-amber-400 underline underline-offset-2 transition-colors"
-                >
-                  <span>Official UKPSC PDF ({UKPSC_PCS_2024_METADATA.sourceFileName})</span>
-                  <ExternalLink className="w-3 h-3 shrink-0" />
-                </a>
               </div>
 
               <h2 className="text-xl sm:text-2xl font-bold text-ink tracking-tight text-balance">
-                UKPSC PCS — Official Examination Syllabus
+                {UKPSC_PCS_2024_METADATA.pageHeading}
               </h2>
 
               <p className="text-sm text-ink-muted leading-relaxed">
@@ -844,7 +830,7 @@ export function UkpscSyllabusPage() {
                 aria-valuenow={overallPercent}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-label="Overall UKPSC PCS 2024 syllabus completion"
+                aria-label="Overall Official UKPSC Syllabus completion"
               >
                 <div
                   className="h-full bg-accent transition-all duration-200"
@@ -953,7 +939,7 @@ export function UkpscSyllabusPage() {
             <div
               className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-surface border border-edge"
               role="tablist"
-              aria-label="UKPSC PCS 2024 Official Syllabus Sections"
+              aria-label="Official UKPSC Syllabus Sections"
             >
               {SYLLABUS_TABS.map((tab) => {
                 const isActive = activeTab === tab.id;
@@ -1002,7 +988,7 @@ export function UkpscSyllabusPage() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search papers, units, or syllabus topics..."
-                    aria-label="Search UKPSC PCS 2024 syllabus topics"
+                    aria-label="Search Official UKPSC Syllabus topics"
                     className="w-full min-h-[40px] pl-9 pr-8 py-2 text-sm rounded-lg border border-edge bg-field text-ink placeholder:text-ink-faint focus:outline-none focus:border-amber-400"
                   />
                   {searchQuery && (
@@ -1044,7 +1030,7 @@ export function UkpscSyllabusPage() {
             <div className="rounded-lg border border-edge bg-surface px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
               <span>
                 Showing matches for <strong className="text-ink">&ldquo;{searchQuery.trim()}&rdquo;</strong>{' '}
-                across UKPSC PCS 2024 ({totalSearchMatches} topic{totalSearchMatches === 1 ? '' : 's'} matched):
+                across Official UKPSC Syllabus ({totalSearchMatches} topic{totalSearchMatches === 1 ? '' : 's'} matched):
                 {' '}Preliminary ({searchMatchesByStage.prelims}) · Main ({searchMatchesByStage.mains}) · Interview ({searchMatchesByStage.interview})
               </span>
               {searchMatchesByStage[activeTab] === 0 && totalSearchMatches > 0 && (
@@ -1069,7 +1055,7 @@ export function UkpscSyllabusPage() {
               <div className="bg-panel border border-edge rounded-xl p-5 sm:p-6 space-y-5">
                 <div className="space-y-1">
                   <h3 className="text-lg font-bold text-ink">
-                    Complete Examination Scheme — UKPSC PCS 2024
+                    Complete Examination Scheme
                   </h3>
                   <p className="text-sm text-ink-muted">
                     Three-stage sequential selection structure: Preliminary Examination (300 Marks screening), Main Written Examination (1500 Marks across 8 compulsory papers), and Interview / Personality Test (150 Marks).

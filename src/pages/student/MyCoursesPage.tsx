@@ -326,7 +326,7 @@ export function MyCoursesPage() {
           >
             {meta.verificationStatus === 'verified'
               ? 'Official Syllabus Verified'
-              : 'Syllabus verification pending'}
+              : 'Syllabus Verification Pending'}
           </span>
         </div>
 

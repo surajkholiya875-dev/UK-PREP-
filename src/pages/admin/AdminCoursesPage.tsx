@@ -428,8 +428,10 @@ export function AdminCoursesPage() {
                   <div className="font-semibold text-accent-text">+{syncPlan.newSyllabusVersionsCount}</div>
                 </div>
                 <div className="rounded-lg border border-edge bg-subtle px-3 py-2">
-                  <div className="text-ink-faint">Shared Subjects</div>
-                  <div className="font-semibold text-accent-text">{syncPlan.updatedSubjectLinksCount} links</div>
+                  <div className="text-ink-faint">Subjects</div>
+                  <div className="font-semibold text-accent-text">
+                    +{syncPlan.newSubjectsCount} new · {syncPlan.updatedSubjectLinksCount} links
+                  </div>
                 </div>
                 <div className="rounded-lg border border-edge bg-subtle px-3 py-2">
                   <div className="text-ink-faint">Notices</div>

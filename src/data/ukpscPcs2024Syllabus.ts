@@ -45,10 +45,11 @@ export interface ExamSchemeStageRow {
 
 export const UKPSC_PCS_2024_METADATA = {
   examName: 'UKPSC Uttarakhand Combined State Civil / Upper Subordinate Services Examination (PCS)',
-  versionLabel: 'UKPSC PCS 2024',
-  sourceLabel: 'Official UKPSC Examination Scheme & Syllabus 2024',
-  sourceUrl: 'https://psc.uk.gov.in/public/uploads/syllabus/746895957.pdf',
-  sourceFileName: '746895957.pdf',
+  pageHeading: 'Official UKPSC Syllabus',
+  versionLabel: 'Official UKPSC Syllabus',
+  applicableYear: '2024',
+  sourceLabel: 'Official UKPSC Examination Scheme & Syllabus',
+  sourceUrl: 'https://psc.uk.gov.in/',
   prelimsTotalMarks: 300,
   prelimsMeritMarks: 150,
   mainsTotalMarks: 1500,

@@ -8,7 +8,11 @@ import {
   SyllabusStagePayload,
 } from '../data/uttarakhandGovtJobsCatalog';
 import { discoverPrimaryUkpcsCourse } from './courseRelationshipRepair';
-import { normalizeTextKey, resolveCanonicalSubjectDefinition } from './syllabusHierarchy';
+import {
+  CANONICAL_SUBJECT_DEFINITIONS,
+  normalizeTextKey,
+  resolveCanonicalSubjectDefinition,
+} from './syllabusHierarchy';
 import type { BatchWriteOperation } from '../services/firestoreService';
 import type {
   Announcement,
@@ -29,6 +33,22 @@ const TEMPLATE_BY_SLUG = new Map<string, SeedCourseTemplate>(
 const TEMPLATE_BY_ID = new Map<string, SeedCourseTemplate>(
   SEED_GOVT_JOB_COURSES.map((item) => [item.id.toLowerCase(), item])
 );
+const CANONICAL_DEF_BY_SLUG = new Map(
+  CANONICAL_SUBJECT_DEFINITIONS.map((def) => [def.slug, def])
+);
+
+const PRIMARY_SEED_COURSE_BY_SUBJECT_SLUG: Record<string, string> = {
+  'computer-knowledge': 'ukpsc-ro-aro',
+  'reasoning-mental-ability': 'ukpsc-ro-aro',
+  'mathematics-aptitude': 'uk-police-si',
+  'child-development-pedagogy': 'utet-paper-1',
+  'general-english': 'utet-paper-1',
+  essay: 'ukpcs',
+  'ethics-and-aptitude': 'ukpcs',
+  'security-and-disaster-management': 'ukpcs',
+  'society-and-social-justice': 'ukpcs',
+  'general-hindi': 'ukpcs',
+};
 
 export interface ResolvedCourseMeta {
   catalogueCategory: CatalogueCategory;
@@ -158,7 +178,7 @@ export function inferCourseCatalogueMetadata(
     examPatternSummary:
       course.examPatternSummary ??
       template?.examPatternSummary ??
-      'Syllabus verification pending.',
+      'Syllabus Verification Pending.',
     physicalMedicalStandards:
       course.physicalMedicalStandards ?? template?.physicalMedicalStandards ?? '',
     teachingQualificationNote:
@@ -190,9 +210,14 @@ export interface GovtJobsCatalogSyncPreview {
   newCoursesCount: number;
   updatedCoursesMetadataCount: number;
   newSyllabusVersionsCount: number;
+  newSubjectsCount: number;
   updatedSubjectLinksCount: number;
   newAnnouncementsCount: number;
   operations: BatchWriteOperation[];
+}
+
+function hasOldPdfReference(value?: string): boolean {
+  return Boolean(value && value.includes('746895957.pdf'));
 }
 
 export function buildGovtJobsCatalogSyncPlan(params: {
@@ -214,7 +239,8 @@ export function buildGovtJobsCatalogSyncPlan(params: {
   const existingCourseBySlug = new Map(
     courses.map((c) => [normalizeTextKey(c.slug), c])
   );
-  const existingSyllabusById = new Set(courseSyllabi.map((s) => s.id));
+  const existingSyllabusById = new Map(courseSyllabi.map((s) => [s.id, s]));
+  const existingSubjectById = new Map(subjects.map((s) => [s.id, s]));
   const existingAnnouncementById = new Set(announcements.map((a) => a.id));
 
   const primaryUkpcsCourse = discoverPrimaryUkpcsCourse(courses, examinations);
@@ -223,6 +249,7 @@ export function buildGovtJobsCatalogSyncPlan(params: {
   let newCoursesCount = 0;
   let updatedCoursesMetadataCount = 0;
   let newSyllabusVersionsCount = 0;
+  let newSubjectsCount = 0;
   let updatedSubjectLinksCount = 0;
   let newAnnouncementsCount = 0;
 
@@ -270,9 +297,22 @@ export function buildGovtJobsCatalogSyncPlan(params: {
     if (courseTemplate.isPrimaryUkpcsAlias && primaryUkpcsCourse) {
       resolvedCourseIdBySeedId.set(courseTemplate.id, primaryUkpcsCourse.id);
 
-      // Non-destructively enrich ONLY missing catalogue metadata on existing UKPCS course
-      if (!primaryUkpcsCourse.catalogueCategory || !primaryUkpcsCourse.verificationStatus) {
+      const needsPrimaryPatch =
+        !primaryUkpcsCourse.catalogueCategory ||
+        !primaryUkpcsCourse.verificationStatus ||
+        hasOldPdfReference(primaryUkpcsCourse.syllabusNotificationNo) ||
+        hasOldPdfReference(primaryUkpcsCourse.syllabusSourceUrl) ||
+        !primaryUkpcsCourse.syllabusVerifiedAt;
+
+      if (needsPrimaryPatch) {
         updatedCoursesMetadataCount += 1;
+        const cleanNotifNo = hasOldPdfReference(primaryUkpcsCourse.syllabusNotificationNo)
+          ? courseTemplate.syllabusNotificationNo
+          : primaryUkpcsCourse.syllabusNotificationNo ?? courseTemplate.syllabusNotificationNo;
+        const cleanSourceUrl = hasOldPdfReference(primaryUkpcsCourse.syllabusSourceUrl)
+          ? courseTemplate.syllabusSourceUrl
+          : primaryUkpcsCourse.syllabusSourceUrl ?? courseTemplate.syllabusSourceUrl;
+
         operations.push({
           collectionName: 'courses',
           id: primaryUkpcsCourse.id,
@@ -305,12 +345,15 @@ export function buildGovtJobsCatalogSyncPlan(params: {
               courseTemplate.selectionProcessSummary,
             examPatternSummary:
               primaryUkpcsCourse.examPatternSummary ?? courseTemplate.examPatternSummary,
-            syllabusNotificationNo:
-              primaryUkpcsCourse.syllabusNotificationNo ??
-              courseTemplate.syllabusNotificationNo,
+            ...(cleanNotifNo ? { syllabusNotificationNo: cleanNotifNo } : {}),
             syllabusYear: primaryUkpcsCourse.syllabusYear ?? courseTemplate.syllabusYear,
-            syllabusSourceUrl:
-              primaryUkpcsCourse.syllabusSourceUrl ?? courseTemplate.syllabusSourceUrl,
+            syllabusSourceUrl: cleanSourceUrl,
+            ...(primaryUkpcsCourse.syllabusVerifiedAt || courseTemplate.syllabusVerifiedAt
+              ? {
+                  syllabusVerifiedAt:
+                    primaryUkpcsCourse.syllabusVerifiedAt ?? courseTemplate.syllabusVerifiedAt,
+                }
+              : {}),
             isPublished: primaryUkpcsCourse.isPublished,
             sortOrder: primaryUkpcsCourse.sortOrder,
             createdBy: primaryUkpcsCourse.createdBy || adminUid,
@@ -326,6 +369,102 @@ export function buildGovtJobsCatalogSyncPlan(params: {
 
     if (existing) {
       resolvedCourseIdBySeedId.set(courseTemplate.id, existing.id);
+
+      const expectedTitle =
+        existing.id === 'uksssc-forest-guard' &&
+        existing.title === 'UKSSSC Forest Guard (Van Rakshak) / Scaler'
+          ? courseTemplate.title
+          : existing.title;
+      const expectedSummary =
+        existing.id === 'uksssc-forest-guard' &&
+        (existing.summary || '').includes('Scaler')
+          ? courseTemplate.summary
+          : existing.summary ?? courseTemplate.summary;
+
+      const needsExistingMetaSync =
+        existing.verificationStatus !== courseTemplate.verificationStatus ||
+        expectedTitle !== existing.title ||
+        expectedSummary !== existing.summary ||
+        (existing.examPatternSummary || '') !== courseTemplate.examPatternSummary ||
+        (existing.selectionProcessSummary || '') !== courseTemplate.selectionProcessSummary ||
+        (existing.physicalMedicalStandards || '') !==
+          (courseTemplate.physicalMedicalStandards || '') ||
+        (existing.syllabusNotificationNo || '') !==
+          (courseTemplate.syllabusNotificationNo || '') ||
+        (existing.syllabusSourceUrl || '') !== courseTemplate.syllabusSourceUrl ||
+        (existing.syllabusVerifiedAt || '') !== (courseTemplate.syllabusVerifiedAt || '') ||
+        (existing.activeSyllabusVersionId || '') !==
+          (courseTemplate.syllabusVersion?.id || '');
+
+      if (needsExistingMetaSync) {
+        updatedCoursesMetadataCount += 1;
+        operations.push({
+          collectionName: 'courses',
+          id: existing.id,
+          isEdit: true,
+          payload: {
+            id: existing.id,
+            examinationId: existing.examinationId,
+            title: expectedTitle,
+            slug: existing.slug,
+            ...(expectedSummary ? { summary: expectedSummary } : {}),
+            level: existing.level,
+            language: existing.language,
+            catalogueCategory: existing.catalogueCategory ?? courseTemplate.catalogueCategory,
+            authorityName: existing.authorityName ?? courseTemplate.authorityName,
+            department: existing.department ?? courseTemplate.department,
+            qualificationLevel:
+              existing.qualificationLevel ?? courseTemplate.qualificationLevel,
+            examMode: existing.examMode ?? courseTemplate.examMode,
+            physicalTestRequired:
+              typeof existing.physicalTestRequired === 'boolean'
+                ? existing.physicalTestRequired
+                : courseTemplate.physicalTestRequired,
+            typingTestRequired:
+              typeof existing.typingTestRequired === 'boolean'
+                ? existing.typingTestRequired
+                : courseTemplate.typingTestRequired,
+            technicalQualificationRequired:
+              typeof existing.technicalQualificationRequired === 'boolean'
+                ? existing.technicalQualificationRequired
+                : courseTemplate.technicalQualificationRequired,
+            status: existing.status ?? (existing.isPublished ? 'active' : 'draft'),
+            verificationStatus: courseTemplate.verificationStatus,
+            eligibilityDetails: courseTemplate.eligibilityDetails,
+            ageLimitSummary: courseTemplate.ageLimitSummary,
+            selectionProcessSummary: courseTemplate.selectionProcessSummary,
+            examPatternSummary: courseTemplate.examPatternSummary,
+            ...(courseTemplate.physicalMedicalStandards
+              ? { physicalMedicalStandards: courseTemplate.physicalMedicalStandards }
+              : existing.physicalMedicalStandards
+                ? { physicalMedicalStandards: existing.physicalMedicalStandards }
+                : {}),
+            ...(courseTemplate.teachingQualificationNote
+              ? { teachingQualificationNote: courseTemplate.teachingQualificationNote }
+              : existing.teachingQualificationNote
+                ? { teachingQualificationNote: existing.teachingQualificationNote }
+                : {}),
+            ...(courseTemplate.syllabusNotificationNo
+              ? { syllabusNotificationNo: courseTemplate.syllabusNotificationNo }
+              : {}),
+            ...(courseTemplate.syllabusYear
+              ? { syllabusYear: courseTemplate.syllabusYear }
+              : existing.syllabusYear
+                ? { syllabusYear: existing.syllabusYear }
+                : {}),
+            syllabusSourceUrl: courseTemplate.syllabusSourceUrl,
+            ...(courseTemplate.syllabusVerifiedAt
+              ? { syllabusVerifiedAt: courseTemplate.syllabusVerifiedAt }
+              : {}),
+            ...(courseTemplate.syllabusVersion
+              ? { activeSyllabusVersionId: courseTemplate.syllabusVersion.id }
+              : {}),
+            isPublished: existing.isPublished,
+            sortOrder: existing.sortOrder,
+            createdBy: existing.createdBy || adminUid,
+          },
+        });
+      }
       continue;
     }
 
@@ -386,17 +525,63 @@ export function buildGovtJobsCatalogSyncPlan(params: {
     });
   }
 
-  // 3. Create initial CourseSyllabusVersion records where missing
+  // 3. Create or reconcile verified CourseSyllabusVersion baseline records
   for (const courseTemplate of SEED_GOVT_JOB_COURSES) {
     if (!courseTemplate.syllabusVersion) continue;
     const sv = courseTemplate.syllabusVersion;
-    if (existingSyllabusById.has(sv.id)) continue;
-
     const targetCourseId =
       resolvedCourseIdBySeedId.get(courseTemplate.id) ?? courseTemplate.id;
     const targetExamId =
       resolvedAuthorityIdBySeedId.get(courseTemplate.examinationId) ??
       courseTemplate.examinationId;
+    const nextStagesJson = sv.stages ? JSON.stringify(sv.stages) : undefined;
+    const existingSv = existingSyllabusById.get(sv.id);
+
+    if (existingSv) {
+      if (existingSv.isArchived) continue;
+      const needsSyllabusPatch =
+        existingSv.verificationStatus !== sv.verificationStatus ||
+        (existingSv.stagesJson || '') !== (nextStagesJson || '') ||
+        (existingSv.examPatternSummary || '') !== sv.examPatternSummary ||
+        (existingSv.selectionProcessSummary || '') !== sv.selectionProcessSummary ||
+        (existingSv.physicalMedicalStandards || '') !==
+          (sv.physicalMedicalStandards || '') ||
+        (existingSv.sourceUrl || '') !== sv.sourceUrl ||
+        (existingSv.notificationNumber || '') !== (sv.notificationNumber || '');
+
+      if (needsSyllabusPatch) {
+        operations.push({
+          collectionName: 'courseSyllabi',
+          id: existingSv.id,
+          isEdit: true,
+          payload: {
+            id: existingSv.id,
+            courseId: existingSv.courseId,
+            examinationId: existingSv.examinationId,
+            versionLabel: sv.versionLabel,
+            ...(sv.notificationNumber ? { notificationNumber: sv.notificationNumber } : {}),
+            ...(sv.notificationYear ? { notificationYear: sv.notificationYear } : {}),
+            ...(sv.publishedDate ? { publishedDate: sv.publishedDate } : {}),
+            sourceUrl: sv.sourceUrl,
+            verificationStatus: sv.verificationStatus,
+            examPatternSummary: sv.examPatternSummary,
+            selectionProcessSummary: sv.selectionProcessSummary,
+            ...(sv.physicalMedicalStandards
+              ? { physicalMedicalStandards: sv.physicalMedicalStandards }
+              : {}),
+            eligibilityDetails: sv.eligibilityDetails,
+            ageLimitSummary: sv.ageLimitSummary,
+            ...(nextStagesJson ? { stagesJson: nextStagesJson } : {}),
+            ...(sv.notes ? { notes: sv.notes } : {}),
+            isActiveVersion: existingSv.isActiveVersion,
+            isArchived: existingSv.isArchived,
+            isPublished: existingSv.isPublished,
+            createdBy: existingSv.createdBy || adminUid,
+          },
+        });
+      }
+      continue;
+    }
 
     newSyllabusVersionsCount += 1;
     operations.push({
@@ -420,7 +605,7 @@ export function buildGovtJobsCatalogSyncPlan(params: {
           : {}),
         eligibilityDetails: sv.eligibilityDetails,
         ageLimitSummary: sv.ageLimitSummary,
-        ...(sv.stages ? { stagesJson: JSON.stringify(sv.stages) } : {}),
+        ...(nextStagesJson ? { stagesJson: nextStagesJson } : {}),
         ...(sv.notes ? { notes: sv.notes } : {}),
         isActiveVersion: true,
         isArchived: false,
@@ -430,68 +615,150 @@ export function buildGovtJobsCatalogSyncPlan(params: {
     });
   }
 
-  // 4. Link existing common Uttarakhand & GS subjects across relevant courses via linkedCourseIds
-  // (Never alters subject.courseId, title, or UKPCS assignments; only adds missing course IDs to linkedCourseIds)
-  if (subjects.length > 0) {
-    const slugToTargetCourseIds = new Map<string, Set<string>>();
-    for (const courseTemplate of SEED_GOVT_JOB_COURSES) {
-      const targetCourseId =
-        resolvedCourseIdBySeedId.get(courseTemplate.id) ?? courseTemplate.id;
-      for (const subjectSlug of courseTemplate.commonSubjectSlugs) {
-        let bucket = slugToTargetCourseIds.get(subjectSlug);
-        if (!bucket) {
-          bucket = new Set<string>();
-          slugToTargetCourseIds.set(subjectSlug, bucket);
-        }
-        bucket.add(targetCourseId);
+  // 4. Link existing subjects across verified courses first, then create missing canonical subjects
+  // (Never links pending_verification courses, never overwrites UKPCS subjects/topics/notes, zero duplicates)
+  const slugToTargetCourseIds = new Map<string, Set<string>>();
+  for (const courseTemplate of SEED_GOVT_JOB_COURSES) {
+    if (courseTemplate.verificationStatus !== 'verified') continue;
+    const targetCourseId =
+      resolvedCourseIdBySeedId.get(courseTemplate.id) ?? courseTemplate.id;
+    for (const subjectSlug of courseTemplate.commonSubjectSlugs) {
+      let bucket = slugToTargetCourseIds.get(subjectSlug);
+      if (!bucket) {
+        bucket = new Set<string>();
+        slugToTargetCourseIds.set(subjectSlug, bucket);
+      }
+      bucket.add(targetCourseId);
+    }
+  }
+
+  // Reuse an existing combined "Ethics & Essay" subject if present without separate Essay/Ethics docs
+  const hasEthicsAndEssay = subjects.some(
+    (s) => resolveCanonicalSubjectDefinition(s.title)?.slug === 'ethics-and-essay'
+  );
+  const hasSeparateEssay = subjects.some(
+    (s) => resolveCanonicalSubjectDefinition(s.title)?.slug === 'essay'
+  );
+  const hasSeparateEthics = subjects.some(
+    (s) => resolveCanonicalSubjectDefinition(s.title)?.slug === 'ethics-and-aptitude'
+  );
+  if (hasEthicsAndEssay && !hasSeparateEssay && !hasSeparateEthics) {
+    const merged = new Set<string>([
+      ...(slugToTargetCourseIds.get('ethics-and-essay') ?? []),
+      ...(slugToTargetCourseIds.get('essay') ?? []),
+      ...(slugToTargetCourseIds.get('ethics-and-aptitude') ?? []),
+    ]);
+    if (merged.size > 0) {
+      slugToTargetCourseIds.set('ethics-and-essay', merged);
+    }
+    slugToTargetCourseIds.delete('essay');
+    slugToTargetCourseIds.delete('ethics-and-aptitude');
+  }
+
+  const handledSlugs = new Set<string>();
+  const orderedSubjects = [...subjects].sort((a, b) => {
+    const aPrimary = primaryUkpcsCourse && a.courseId === primaryUkpcsCourse.id ? 0 : 1;
+    const bPrimary = primaryUkpcsCourse && b.courseId === primaryUkpcsCourse.id ? 0 : 1;
+    return aPrimary - bPrimary || (a.sortOrder ?? 999) - (b.sortOrder ?? 999);
+  });
+
+  for (const subject of orderedSubjects) {
+    const def = resolveCanonicalSubjectDefinition(subject.title);
+    if (!def || handledSlugs.has(def.slug)) continue;
+    const desiredCourseIds = slugToTargetCourseIds.get(def.slug);
+    if (!desiredCourseIds || desiredCourseIds.size === 0) continue;
+
+    handledSlugs.add(def.slug);
+    const currentLinked = new Set(subject.linkedCourseIds ?? []);
+    let changed = false;
+    for (const cid of desiredCourseIds) {
+      if (cid !== subject.courseId && !currentLinked.has(cid)) {
+        currentLinked.add(cid);
+        changed = true;
       }
     }
 
-    // Prefer linking primary UKPCS subjects (or single canonical subjects) so topics & notes propagate cleanly
-    const handledSlugs = new Set<string>();
-    const orderedSubjects = [...subjects].sort((a, b) => {
-      const aPrimary = primaryUkpcsCourse && a.courseId === primaryUkpcsCourse.id ? 0 : 1;
-      const bPrimary = primaryUkpcsCourse && b.courseId === primaryUkpcsCourse.id ? 0 : 1;
-      return aPrimary - bPrimary || (a.sortOrder ?? 999) - (b.sortOrder ?? 999);
-    });
-
-    for (const subject of orderedSubjects) {
-      const def = resolveCanonicalSubjectDefinition(subject.title);
-      if (!def || handledSlugs.has(def.slug)) continue;
-      const desiredCourseIds = slugToTargetCourseIds.get(def.slug);
-      if (!desiredCourseIds || desiredCourseIds.size === 0) continue;
-
-      handledSlugs.add(def.slug);
-      const currentLinked = new Set(subject.linkedCourseIds ?? []);
-      let changed = false;
-      for (const cid of desiredCourseIds) {
-        if (cid !== subject.courseId && !currentLinked.has(cid)) {
-          currentLinked.add(cid);
-          changed = true;
-        }
-      }
-
-      if (changed) {
-        updatedSubjectLinksCount += 1;
-        operations.push({
-          collectionName: 'subjects',
+    if (changed) {
+      updatedSubjectLinksCount += 1;
+      operations.push({
+        collectionName: 'subjects',
+        id: subject.id,
+        isEdit: true,
+        payload: {
           id: subject.id,
-          isEdit: true,
-          payload: {
-            id: subject.id,
-            courseId: subject.courseId,
-            linkedCourseIds: Array.from(currentLinked).slice(0, 50),
-            examinationId: subject.examinationId,
-            title: subject.title,
-            scope: subject.scope,
-            ...(subject.description !== undefined ? { description: subject.description } : {}),
-            sortOrder: subject.sortOrder,
-            isPublished: subject.isPublished,
-            createdBy: subject.createdBy || adminUid,
-          },
-        });
-      }
+          courseId: subject.courseId,
+          linkedCourseIds: Array.from(currentLinked).slice(0, 50),
+          examinationId: subject.examinationId,
+          title: subject.title,
+          scope: subject.scope,
+          ...(subject.description !== undefined ? { description: subject.description } : {}),
+          sortOrder: subject.sortOrder,
+          isPublished: subject.isPublished,
+          createdBy: subject.createdBy || adminUid,
+        },
+      });
     }
+  }
+
+  // Provision missing canonical subjects required by verified official syllabi
+  const templateByIdMap = new Map(SEED_GOVT_JOB_COURSES.map((c) => [c.id, c]));
+  for (const [slug, desiredCourseIds] of slugToTargetCourseIds.entries()) {
+    if (handledSlugs.has(slug) || desiredCourseIds.size === 0) continue;
+    const def = CANONICAL_DEF_BY_SLUG.get(slug);
+    if (!def) continue;
+
+    const deterministicId = `subj-${def.slug}`;
+    if (existingSubjectById.has(deterministicId)) {
+      handledSlugs.add(slug);
+      continue;
+    }
+
+    const preferredSeedCourseId = PRIMARY_SEED_COURSE_BY_SUBJECT_SLUG[slug];
+    const preferredResolvedId = preferredSeedCourseId
+      ? resolvedCourseIdBySeedId.get(preferredSeedCourseId) ?? preferredSeedCourseId
+      : undefined;
+    const primaryCourseId =
+      (preferredResolvedId && desiredCourseIds.has(preferredResolvedId)
+        ? preferredResolvedId
+        : undefined) ?? Array.from(desiredCourseIds)[0];
+
+    const matchingTemplate = preferredSeedCourseId
+      ? templateByIdMap.get(preferredSeedCourseId)
+      : SEED_GOVT_JOB_COURSES.find(
+          (t) =>
+            (resolvedCourseIdBySeedId.get(t.id) ?? t.id) === primaryCourseId
+        );
+
+    const existingPrimaryCourse = existingCourseById.get(primaryCourseId);
+    const targetExamId =
+      existingPrimaryCourse?.examinationId ??
+      (matchingTemplate
+        ? resolvedAuthorityIdBySeedId.get(matchingTemplate.examinationId) ??
+          matchingTemplate.examinationId
+        : resolvedAuthorityIdBySeedId.get('auth-ukpsc') ?? 'auth-ukpsc');
+
+    const linkedCourseIds = Array.from(desiredCourseIds)
+      .filter((cid) => cid !== primaryCourseId)
+      .slice(0, 50);
+
+    handledSlugs.add(slug);
+    newSubjectsCount += 1;
+    operations.push({
+      collectionName: 'subjects',
+      id: deterministicId,
+      isEdit: false,
+      payload: {
+        id: deterministicId,
+        courseId: primaryCourseId,
+        ...(linkedCourseIds.length > 0 ? { linkedCourseIds } : {}),
+        examinationId: targetExamId,
+        title: def.title,
+        scope: def.scope,
+        sortOrder: def.sortOrder,
+        isPublished: true,
+        createdBy: adminUid,
+      },
+    });
   }
 
   // 5. Ensure official portal & advertisement notices exist
@@ -534,6 +801,7 @@ export function buildGovtJobsCatalogSyncPlan(params: {
     newCoursesCount,
     updatedCoursesMetadataCount,
     newSyllabusVersionsCount,
+    newSubjectsCount,
     updatedSubjectLinksCount,
     newAnnouncementsCount,
     operations,

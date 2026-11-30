@@ -4,6 +4,7 @@ import {
   CATALOGUE_CATEGORIES,
   SEED_GOVT_JOB_COURSES,
 } from '../src/data/uttarakhandGovtJobsCatalog';
+import { UKPSC_PCS_2024_METADATA } from '../src/data/ukpscPcs2024Syllabus';
 import { prepareAdminImportRecord } from '../src/lib/adminImportExport';
 import {
   buildGovtJobsCatalogSyncPlan,
@@ -20,6 +21,7 @@ import {
 } from '../src/lib/syllabusHierarchy';
 import type {
   Course,
+  CourseSyllabusVersion,
   Examination,
   StudyMaterial,
   Subject,
@@ -353,6 +355,178 @@ function runTests() {
     assert.equal(preparedAd.errors.length, 0);
     assert.equal(preparedAd.payload.category, 'advertisement');
     assert.equal(preparedAd.payload.vacancyCount, '113');
+    passed += 1;
+  }
+
+  // 5. Official UKPSC Syllabus cleanup & verified vs pending_verification catalog rules
+  {
+    assert.equal(UKPSC_PCS_2024_METADATA.pageHeading, 'Official UKPSC Syllabus');
+    assert.equal(UKPSC_PCS_2024_METADATA.versionLabel, 'Official UKPSC Syllabus');
+    assert.ok(!UKPSC_PCS_2024_METADATA.sourceUrl.includes('746895957.pdf'));
+    assert.ok(!JSON.stringify(UKPSC_PCS_2024_METADATA).includes('UKPSC PCS 2024'));
+
+    const ukpcsSeed = SEED_GOVT_JOB_COURSES.find((c) => c.id === 'ukpcs')!;
+    assert.ok(!String(ukpcsSeed.syllabusNotificationNo || '').includes('746895957.pdf'));
+    assert.ok(!ukpcsSeed.syllabusSourceUrl.includes('746895957.pdf'));
+    // UKPCS keeps distinct GS I-VI subjects without collapsing Mains papers
+    for (const slug of [
+      'general-studies',
+      'csat',
+      'general-hindi',
+      'essay',
+      'art-and-culture',
+      'history',
+      'geography',
+      'society-and-social-justice',
+      'polity',
+      'economy',
+      'science-and-technology',
+      'environment',
+      'security-and-disaster-management',
+      'ethics-and-aptitude',
+      'uttarakhand-special',
+      'uttarakhand-gk',
+    ]) {
+      assert.ok(ukpcsSeed.commonSubjectSlugs.includes(slug), `UKPCS must map ${slug}`);
+    }
+
+    const pendingCourses = SEED_GOVT_JOB_COURSES.filter(
+      (c) => c.verificationStatus === 'pending_verification'
+    );
+    assert.ok(pendingCourses.length > 0);
+    for (const pending of pendingCourses) {
+      assert.equal(
+        pending.commonSubjectSlugs.length,
+        0,
+        `Pending course ${pending.id} must not publish guessed subjects`
+      );
+      assert.equal(
+        pending.syllabusVersion,
+        undefined,
+        `Pending course ${pending.id} must not publish unverified stages`
+      );
+    }
+
+    const verifiedNonUkpcs = SEED_GOVT_JOB_COURSES.filter(
+      (c) => c.verificationStatus === 'verified' && !c.isPrimaryUkpcsAlias
+    );
+    for (const verified of verifiedNonUkpcs) {
+      assert.ok(verified.syllabusVersion, `Verified course ${verified.id} needs syllabusVersion`);
+      assert.ok(
+        (verified.syllabusVersion.stages ?? []).length > 0,
+        `Verified course ${verified.id} needs official stages`
+      );
+      assert.ok(verified.commonSubjectSlugs.length > 0, `Verified course ${verified.id} needs subjects`);
+    }
+    passed += 1;
+  }
+
+  // 6. Existing-subject reuse, missing-subject provisioning, and re-sync metadata reconciliation
+  {
+    const legacyUkpcs: Course = withMeta({
+      id: 'ukpcs-main',
+      examinationId: 'auth-ukpsc',
+      title: 'UKPCS',
+      slug: 'ukpcs',
+      level: 'Integrated',
+      language: 'Bilingual',
+      catalogueCategory: 'ukpsc',
+      verificationStatus: 'verified',
+      syllabusNotificationNo: 'UKPSC Examination Scheme 2024 (746895957.pdf)',
+      syllabusSourceUrl: 'https://psc.uk.gov.in/public/uploads/syllabus/746895957.pdf',
+      isPublished: true,
+      sortOrder: 1,
+      createdBy: 'admin-1',
+    });
+
+    const existingEthicsEssay: Subject = withMeta({
+      id: 'uk-ethics-essay',
+      courseId: 'ukpcs-main',
+      examinationId: 'auth-ukpsc',
+      title: 'Ethics & Essay',
+      scope: 'general',
+      sortOrder: 17,
+      isPublished: true,
+      createdBy: 'admin-1',
+    });
+
+    const staleForestGuard: Course = withMeta({
+      id: 'uksssc-forest-guard',
+      examinationId: 'auth-uksssc',
+      title: 'UKSSSC Forest Guard (Van Rakshak) / Scaler',
+      slug: 'uksssc-forest-guard',
+      level: 'Foundation',
+      language: 'Bilingual',
+      verificationStatus: 'verified',
+      isPublished: true,
+      sortOrder: 16,
+      createdBy: 'admin-1',
+    });
+
+    const staleLowerSv: CourseSyllabusVersion = withMeta({
+      id: 'syl-ukpsc-lower-pcs-v1',
+      courseId: 'ukpsc-lower-pcs',
+      examinationId: 'auth-ukpsc',
+      versionLabel: 'UKPSC Lower PCS Official Scheme',
+      verificationStatus: 'verified',
+      stagesJson: '[]',
+      isActiveVersion: true,
+      isArchived: false,
+      isPublished: true,
+      createdBy: 'admin-1',
+    });
+
+    const plan = buildGovtJobsCatalogSyncPlan({
+      adminUid: 'admin-1',
+      examinations: [],
+      courses: [legacyUkpcs, staleForestGuard],
+      courseSyllabi: [staleLowerSv],
+      subjects: [existingEthicsEssay],
+      announcements: [],
+    });
+
+    const ukpcsCleanOp = plan.operations.find(
+      (op) => op.collectionName === 'courses' && op.id === 'ukpcs-main'
+    );
+    assert.ok(ukpcsCleanOp);
+    assert.ok(!String(ukpcsCleanOp.payload.syllabusNotificationNo || '').includes('746895957.pdf'));
+    assert.ok(!String(ukpcsCleanOp.payload.syllabusSourceUrl || '').includes('746895957.pdf'));
+
+    const forestGuardCleanOp = plan.operations.find(
+      (op) => op.collectionName === 'courses' && op.id === 'uksssc-forest-guard'
+    );
+    assert.ok(forestGuardCleanOp);
+    assert.equal(forestGuardCleanOp.payload.title, 'UKSSSC Forest Guard (Van Rakshak)');
+
+    const lowerSvPatch = plan.operations.find(
+      (op) => op.collectionName === 'courseSyllabi' && op.id === 'syl-ukpsc-lower-pcs-v1'
+    );
+    assert.ok(lowerSvPatch && lowerSvPatch.isEdit);
+
+    // Reuses existing Ethics & Essay rather than creating duplicate Essay/Ethics subjects
+    const createdSubjectIds = new Set(
+      plan.operations
+        .filter((op) => op.collectionName === 'subjects' && !op.isEdit)
+        .map((op) => op.id)
+    );
+    assert.ok(!createdSubjectIds.has('subj-essay'));
+    assert.ok(!createdSubjectIds.has('subj-ethics-and-aptitude'));
+    assert.ok(createdSubjectIds.has('subj-computer-knowledge'));
+    assert.ok(createdSubjectIds.has('subj-child-development-pedagogy'));
+
+    // Pending course IDs must never appear in any subject's courseId or linkedCourseIds
+    const pendingIds = new Set(
+      SEED_GOVT_JOB_COURSES.filter((c) => c.verificationStatus === 'pending_verification').map(
+        (c) => c.id
+      )
+    );
+    for (const op of plan.operations.filter((o) => o.collectionName === 'subjects')) {
+      assert.ok(!pendingIds.has(String(op.payload.courseId)));
+      const linked = (op.payload.linkedCourseIds as string[] | undefined) ?? [];
+      for (const cid of linked) {
+        assert.ok(!pendingIds.has(cid), `Pending course ${cid} must not be linked to ${op.id}`);
+      }
+    }
     passed += 1;
   }
 

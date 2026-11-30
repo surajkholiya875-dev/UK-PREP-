@@ -292,14 +292,14 @@ export function CourseDetailPage() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <div className="text-xs font-bold uppercase tracking-[0.16em] text-amber-300">
-                    Start here · UKPSC PCS 2024
+                    Official Syllabus
                     {matchingSyllabi.length > 0
                       ? ` · ${matchingSyllabi.length} syllabus version${matchingSyllabi.length === 1 ? '' : 's'} tracked`
                       : ''}
                   </div>
-                  <h3 className="mt-2 text-xl font-bold text-white">UKPSC Syllabus</h3>
+                  <h3 className="mt-2 text-xl font-bold text-white">Official UKPSC Syllabus</h3>
                   <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-200">
-                    Official UKPSC Uttarakhand Combined State Civil / Upper Subordinate Services (PCS) 2024 syllabus — Prelims, all 8 compulsory Mains papers, Interview &amp; Examination Scheme.
+                    Official UKPSC Uttarakhand Combined State Civil / Upper Subordinate Services (PCS) syllabus — Preliminary Examination, all 8 compulsory Main Examination papers, Interview &amp; Examination Scheme.
                   </p>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 group-hover:bg-amber-300 whitespace-nowrap">
@@ -325,7 +325,7 @@ export function CourseDetailPage() {
                       >
                         {(activeSyllabus?.verificationStatus ?? meta.verificationStatus) === 'verified'
                           ? 'Official Syllabus Verified'
-                          : 'Syllabus verification pending'}
+                          : 'Syllabus Verification Pending'}
                       </span>
                       {(activeSyllabus?.notificationNumber || meta.syllabusNotificationNo) && (
                         <>
@@ -416,6 +416,48 @@ export function CourseDetailPage() {
                 )}
               </div>
             </div>
+          )}
+
+          {/* UKPSC PCS Paper-to-Subject Structure (Prelims & Mains GS I–VI) */}
+          {primaryUkpcs && (
+            <section className="bg-panel border border-edge rounded-xl p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-ink">
+                    UKPSC PCS Paper-to-Subject Mapping (Prelims &amp; Mains GS Papers I–VI)
+                  </h3>
+                  <p className="text-xs text-ink-muted">
+                    Each Preliminary and Main Examination paper maps to dedicated subjects below without collapsing Mains GS Papers I–VI.
+                  </p>
+                </div>
+                <Link
+                  to={`/student/courses/${encodeURIComponent(course.id)}/syllabus`}
+                  className="text-xs font-semibold text-amber-400 hover:underline whitespace-nowrap"
+                >
+                  Full unit-wise syllabus
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                {[
+                  { paper: 'Prelims Paper I (150)', subjects: 'General Studies, History, Geography, Polity, Economy, Science, Current Affairs & Uttarakhand' },
+                  { paper: 'Prelims Paper II (150)', subjects: 'CSAT (General Aptitude Test)' },
+                  { paper: 'Mains Paper I & II (150+150)', subjects: 'General Hindi & Essay' },
+                  { paper: 'Mains GS I (200)', subjects: 'Art & Culture, History, Geography & Society' },
+                  { paper: 'Mains GS II (200)', subjects: 'Indian Polity, Governance, Social Justice & IR' },
+                  { paper: 'Mains GS III (200)', subjects: 'Science & Tech, Economy, Environment & Security / Disaster Mgmt' },
+                  { paper: 'Mains GS IV (200)', subjects: 'Ethics, Integrity and Aptitude' },
+                  { paper: 'Mains GS V & VI (200+200)', subjects: 'Uttarakhand Special & Uttarakhand General Knowledge' },
+                ].map((item) => (
+                  <div
+                    key={item.paper}
+                    className="rounded-lg border border-edge bg-field px-3 py-2.5 space-y-1"
+                  >
+                    <div className="font-semibold text-amber-400">{item.paper}</div>
+                    <div className="text-ink-muted leading-snug">{item.subjects}</div>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
 
           {/* Subjects & Topics (Shared Canonical + Multi-Course Links) */}
