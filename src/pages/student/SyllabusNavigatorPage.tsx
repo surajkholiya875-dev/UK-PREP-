@@ -57,18 +57,26 @@ export function SyllabusNavigatorPage() {
   useEffect(() => {
     void loadSyllabus();
     if (!firebaseUser) return undefined;
-    const unsubscribeSubjects = subscribePublishedCollection<Subject>(
-      'subjects',
-      (publishedSubjects) => {
-        setSubjects(
-          [...publishedSubjects].sort(
-            (a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder)
-          )
-        );
-      }
-    );
+    const sortByOrder = <T extends { sortOrder?: number }>(items: T[]) =>
+      [...items].sort((a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder));
+
+    const unsubSubjects = subscribePublishedCollection<Subject>('subjects', (items) => {
+      setSubjects(sortByOrder(items));
+    });
+    const unsubUnits = subscribePublishedCollection<Unit>('units', (items) => {
+      setUnits(sortByOrder(items));
+    });
+    const unsubChapters = subscribePublishedCollection<Chapter>('chapters', (items) => {
+      setChapters(sortByOrder(items));
+    });
+    const unsubTopics = subscribePublishedCollection<Topic>('topics', (items) => {
+      setTopics(sortByOrder(items));
+    });
     return () => {
-      unsubscribeSubjects();
+      unsubSubjects();
+      unsubUnits();
+      unsubChapters();
+      unsubTopics();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firebaseUser?.uid]);

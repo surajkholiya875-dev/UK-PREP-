@@ -87,11 +87,34 @@ export function StudentSubjectTopicsPage() {
   useEffect(() => {
     void loadSubjectTopics();
     if (!firebaseUser || !subjectId) return undefined;
-    const unsubscribeSubjects = subscribePublishedCollection<Subject>('subjects', (allSubjects) => {
+    const unsubSubjects = subscribePublishedCollection<Subject>('subjects', (allSubjects) => {
       setSubjects(allSubjects);
     });
+    const unsubUnits = subscribePublishedCollection<Unit>('units', (allUnits) => {
+      setUnits(allUnits);
+    });
+    const unsubChapters = subscribePublishedCollection<Chapter>('chapters', (allChapters) => {
+      setChapters(allChapters);
+    });
+    const unsubTopics = subscribePublishedCollection<Topic>('topics', (allTopics) => {
+      setTopics(allTopics);
+    });
+    const unsubMaterials = subscribePublishedCollection<StudyMaterial>(
+      'studyMaterials',
+      (allMaterials) => {
+        const counts: Record<string, number> = {};
+        for (const material of allMaterials) {
+          counts[material.topicId] = (counts[material.topicId] ?? 0) + 1;
+        }
+        setMaterialCountByTopic(counts);
+      }
+    );
     return () => {
-      unsubscribeSubjects();
+      unsubSubjects();
+      unsubUnits();
+      unsubChapters();
+      unsubTopics();
+      unsubMaterials();
     };
   }, [firebaseUser, loadSubjectTopics, subjectId]);
 

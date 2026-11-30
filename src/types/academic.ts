@@ -12,8 +12,27 @@ export type QuestionDifficulty = 'foundation' | 'standard' | 'advanced';
 export type TestType = 'mock' | 'sectional' | 'topic' | 'pyq' | 'current_affairs';
 export type CompletionStatus = 'not_started' | 'in_progress' | 'completed';
 export type BookmarkTargetType = 'material' | 'question' | 'topic' | 'course';
-export type AnnouncementCategory = 'exam_notice' | 'syllabus' | 'platform' | 'current_affairs';
+export type AnnouncementCategory = 'exam_notice' | 'syllabus' | 'platform' | 'current_affairs' | 'advertisement';
 export type CurrentAffairsScope = 'uttarakhand' | 'national' | 'international';
+export type CatalogueCategory =
+  | 'ukpsc'
+  | 'uksssc'
+  | 'police'
+  | 'teaching'
+  | 'forest'
+  | 'medical'
+  | 'judicial'
+  | 'other';
+export type QualificationLevel =
+  | '10th'
+  | '12th'
+  | 'Graduation'
+  | 'Postgraduate'
+  | 'Diploma / Technical';
+export type ExamMode = 'Objective' | 'Descriptive' | 'Both';
+export type CourseStatus = 'active' | 'draft' | 'archived';
+export type VerificationStatus = 'verified' | 'pending_verification';
+export type AuthorityType = 'constitutional' | 'commission' | 'department' | 'board' | 'court' | 'other';
 
 export const BLUEPRINT_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
@@ -25,6 +44,8 @@ export const BLUEPRINT_LIMITS = {
   MAX_QUESTION_STEM: 5000,
   MAX_OPTIONS: 5,
   MAX_TEST_QUESTIONS: 200,
+  MAX_LINKED_COURSES: 50,
+  MAX_SYLLABUS_STAGES_JSON: 45000,
 } as const;
 
 export const UTTARAKHAND_SUBJECT_TAXONOMY = [
@@ -121,6 +142,11 @@ export interface Examination {
   title: string;
   code: string;
   category: ExamCategory;
+  authorityName?: string;
+  authorityCode?: string;
+  officialPortalUrl?: string;
+  authorityType?: AuthorityType;
+  department?: string;
   description?: string;
   eligibilitySummary?: string;
   isPublished: boolean;
@@ -138,8 +164,55 @@ export interface Course {
   summary?: string;
   level: CourseLevel;
   language: CourseLanguage;
+  catalogueCategory?: CatalogueCategory;
+  authorityName?: string;
+  department?: string;
+  qualificationLevel?: QualificationLevel;
+  examMode?: ExamMode;
+  physicalTestRequired?: boolean;
+  typingTestRequired?: boolean;
+  technicalQualificationRequired?: boolean;
+  status?: CourseStatus;
+  verificationStatus?: VerificationStatus;
+  eligibilityDetails?: string;
+  ageLimitSummary?: string;
+  selectionProcessSummary?: string;
+  examPatternSummary?: string;
+  physicalMedicalStandards?: string;
+  teachingQualificationNote?: string;
+  syllabusNotificationNo?: string;
+  syllabusYear?: string;
+  syllabusSourceUrl?: string;
+  syllabusVerifiedAt?: string;
+  activeSyllabusVersionId?: string;
+  externalSyllabusPdfUrl?: string;
   isPublished: boolean;
   sortOrder: number;
+  createdBy: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface CourseSyllabusVersion {
+  id: string;
+  courseId: string;
+  examinationId: string;
+  versionLabel: string;
+  notificationNumber?: string;
+  notificationYear?: string;
+  publishedDate?: string;
+  sourceUrl?: string;
+  verificationStatus: VerificationStatus;
+  examPatternSummary?: string;
+  selectionProcessSummary?: string;
+  physicalMedicalStandards?: string;
+  eligibilityDetails?: string;
+  ageLimitSummary?: string;
+  stagesJson?: string;
+  notes?: string;
+  isActiveVersion: boolean;
+  isArchived: boolean;
+  isPublished: boolean;
   createdBy: string;
   createdAt: unknown;
   updatedAt: unknown;
@@ -148,6 +221,7 @@ export interface Course {
 export interface Subject {
   id: string;
   courseId: string;
+  linkedCourseIds?: string[];
   examinationId: string;
   title: string;
   scope: SubjectScope;
@@ -192,6 +266,7 @@ export interface Topic {
   unitId: string;
   subjectId: string;
   courseId: string;
+  linkedCourseIds?: string[];
   title: string;
   syllabusNotes?: string;
   sortOrder: number;
@@ -207,6 +282,7 @@ export interface StudyMaterial {
   chapterId: string;
   subjectId: string;
   courseId: string;
+  linkedCourseIds?: string[];
   title: string;
   materialType: MaterialType;
   contentMarkdown?: string;
@@ -251,6 +327,7 @@ export interface TestPaper {
   id: string;
   examinationId: string;
   courseId?: string;
+  linkedCourseIds?: string[];
   subjectId?: string;
   topicId?: string;
   title: string;
@@ -338,6 +415,14 @@ export interface Announcement {
   body: string;
   category: AnnouncementCategory;
   examinationId?: string;
+  courseId?: string;
+  advertisementNumber?: string;
+  notificationDate?: string;
+  applicationStartDate?: string;
+  applicationEndDate?: string;
+  examDate?: string;
+  sourceUrl?: string;
+  vacancyCount?: string;
   isPinned: boolean;
   isPublished: boolean;
   publishedAt: unknown;

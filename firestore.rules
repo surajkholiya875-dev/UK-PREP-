@@ -50,6 +50,13 @@ service cloud.firestore {
       return (val is int || val is float) && val >= minVal && val <= maxVal;
     }
 
+    function isValidIdList(val, maxItems) {
+      return val is list
+        && val.size() <= maxItems
+        && (val.size() == 0 || isValidId(val[0]))
+        && (val.size() <= 1 || isValidId(val[val.size() - 1]));
+    }
+
     function hasCleanCreatedMeta(data, docId, allowedKeys) {
       return 'id' in data
         && data.id == docId
@@ -123,12 +130,17 @@ service cloud.firestore {
 
     function isValidExamination(data, examId) {
       return data.keys().hasAll(['id', 'title', 'code', 'category', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'code', 'category', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'code', 'category', 'authorityName', 'authorityCode', 'officialPortalUrl', 'authorityType', 'department', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == examId
         && isValidId(data.id)
         && isValidString(data.title, 2, 160)
         && isValidString(data.code, 2, 40)
         && data.category in ['UKPSC', 'UKSSSC', 'UPSC', 'Other']
+        && (!('authorityName' in data) || isValidString(data.authorityName, 0, 160))
+        && (!('authorityCode' in data) || isValidString(data.authorityCode, 0, 40))
+        && (!('officialPortalUrl' in data) || isValidString(data.officialPortalUrl, 0, 500))
+        && (!('authorityType' in data) || data.authorityType in ['constitutional', 'commission', 'department', 'board', 'court', 'other'])
+        && (!('department' in data) || isValidString(data.department, 0, 160))
         && (!('description' in data) || isValidString(data.description, 0, 2000))
         && (!('eligibilitySummary' in data) || isValidString(data.eligibilitySummary, 0, 1000))
         && data.isPublished is bool
@@ -140,7 +152,7 @@ service cloud.firestore {
 
     function isValidCourse(data, courseId) {
       return data.keys().hasAll(['id', 'examinationId', 'title', 'slug', 'level', 'language', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'examinationId', 'title', 'slug', 'summary', 'level', 'language', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'examinationId', 'title', 'slug', 'summary', 'level', 'language', 'catalogueCategory', 'authorityName', 'department', 'qualificationLevel', 'examMode', 'physicalTestRequired', 'typingTestRequired', 'technicalQualificationRequired', 'status', 'verificationStatus', 'eligibilityDetails', 'ageLimitSummary', 'selectionProcessSummary', 'examPatternSummary', 'physicalMedicalStandards', 'teachingQualificationNote', 'syllabusNotificationNo', 'syllabusYear', 'syllabusSourceUrl', 'syllabusVerifiedAt', 'activeSyllabusVersionId', 'externalSyllabusPdfUrl', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == courseId
         && isValidId(data.id)
         && isValidId(data.examinationId)
@@ -149,6 +161,28 @@ service cloud.firestore {
         && (!('summary' in data) || isValidString(data.summary, 0, 2500))
         && data.level in ['Prelims', 'Mains', 'Integrated', 'Foundation']
         && data.language in ['English', 'Hindi', 'Bilingual']
+        && (!('catalogueCategory' in data) || data.catalogueCategory in ['ukpsc', 'uksssc', 'police', 'teaching', 'forest', 'medical', 'judicial', 'other'])
+        && (!('authorityName' in data) || isValidString(data.authorityName, 0, 160))
+        && (!('department' in data) || isValidString(data.department, 0, 160))
+        && (!('qualificationLevel' in data) || data.qualificationLevel in ['10th', '12th', 'Graduation', 'Postgraduate', 'Diploma / Technical'])
+        && (!('examMode' in data) || data.examMode in ['Objective', 'Descriptive', 'Both'])
+        && (!('physicalTestRequired' in data) || data.physicalTestRequired is bool)
+        && (!('typingTestRequired' in data) || data.typingTestRequired is bool)
+        && (!('technicalQualificationRequired' in data) || data.technicalQualificationRequired is bool)
+        && (!('status' in data) || data.status in ['active', 'draft', 'archived'])
+        && (!('verificationStatus' in data) || data.verificationStatus in ['verified', 'pending_verification'])
+        && (!('eligibilityDetails' in data) || isValidString(data.eligibilityDetails, 0, 4000))
+        && (!('ageLimitSummary' in data) || isValidString(data.ageLimitSummary, 0, 1000))
+        && (!('selectionProcessSummary' in data) || isValidString(data.selectionProcessSummary, 0, 3000))
+        && (!('examPatternSummary' in data) || isValidString(data.examPatternSummary, 0, 4000))
+        && (!('physicalMedicalStandards' in data) || isValidString(data.physicalMedicalStandards, 0, 4000))
+        && (!('teachingQualificationNote' in data) || isValidString(data.teachingQualificationNote, 0, 1500))
+        && (!('syllabusNotificationNo' in data) || isValidString(data.syllabusNotificationNo, 0, 160))
+        && (!('syllabusYear' in data) || isValidString(data.syllabusYear, 0, 20))
+        && (!('syllabusSourceUrl' in data) || isValidString(data.syllabusSourceUrl, 0, 1000))
+        && (!('syllabusVerifiedAt' in data) || isValidString(data.syllabusVerifiedAt, 0, 40))
+        && (!('activeSyllabusVersionId' in data) || isValidString(data.activeSyllabusVersionId, 0, 128))
+        && (!('externalSyllabusPdfUrl' in data) || isValidString(data.externalSyllabusPdfUrl, 0, 1000))
         && data.isPublished is bool
         && isValidNumber(data.sortOrder, 0, 10000)
         && isValidId(data.createdBy)
@@ -156,12 +190,41 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCourseSyllabusVersion(data, syllabusId) {
+      return data.keys().hasAll(['id', 'courseId', 'examinationId', 'versionLabel', 'verificationStatus', 'isActiveVersion', 'isArchived', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'courseId', 'examinationId', 'versionLabel', 'notificationNumber', 'notificationYear', 'publishedDate', 'sourceUrl', 'verificationStatus', 'examPatternSummary', 'selectionProcessSummary', 'physicalMedicalStandards', 'eligibilityDetails', 'ageLimitSummary', 'stagesJson', 'notes', 'isActiveVersion', 'isArchived', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == syllabusId
+        && isValidId(data.id)
+        && isValidId(data.courseId)
+        && isValidId(data.examinationId)
+        && isValidString(data.versionLabel, 2, 120)
+        && (!('notificationNumber' in data) || isValidString(data.notificationNumber, 0, 160))
+        && (!('notificationYear' in data) || isValidString(data.notificationYear, 0, 20))
+        && (!('publishedDate' in data) || isValidString(data.publishedDate, 0, 30))
+        && (!('sourceUrl' in data) || isValidString(data.sourceUrl, 0, 1000))
+        && data.verificationStatus in ['verified', 'pending_verification']
+        && (!('examPatternSummary' in data) || isValidString(data.examPatternSummary, 0, 5000))
+        && (!('selectionProcessSummary' in data) || isValidString(data.selectionProcessSummary, 0, 4000))
+        && (!('physicalMedicalStandards' in data) || isValidString(data.physicalMedicalStandards, 0, 4000))
+        && (!('eligibilityDetails' in data) || isValidString(data.eligibilityDetails, 0, 4000))
+        && (!('ageLimitSummary' in data) || isValidString(data.ageLimitSummary, 0, 1000))
+        && (!('stagesJson' in data) || isValidString(data.stagesJson, 0, 45000))
+        && (!('notes' in data) || isValidString(data.notes, 0, 4000))
+        && data.isActiveVersion is bool
+        && data.isArchived is bool
+        && data.isPublished is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidSubject(data, subjectId) {
       return data.keys().hasAll(['id', 'courseId', 'examinationId', 'title', 'scope', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'courseId', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'courseId', 'linkedCourseIds', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == subjectId
         && isValidId(data.id)
         && isValidId(data.courseId)
+        && (!('linkedCourseIds' in data) || isValidIdList(data.linkedCourseIds, 50))
         && isValidId(data.examinationId)
         && isValidString(data.title, 2, 160)
         && data.scope in ['uttarakhand', 'general']
@@ -208,13 +271,14 @@ service cloud.firestore {
 
     function isValidTopic(data, topicId) {
       return data.keys().hasAll(['id', 'chapterId', 'unitId', 'subjectId', 'courseId', 'title', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'chapterId', 'unitId', 'subjectId', 'courseId', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'chapterId', 'unitId', 'subjectId', 'courseId', 'linkedCourseIds', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == topicId
         && isValidId(data.id)
         && isValidId(data.chapterId)
         && isValidId(data.unitId)
         && isValidId(data.subjectId)
         && isValidId(data.courseId)
+        && (!('linkedCourseIds' in data) || isValidIdList(data.linkedCourseIds, 50))
         && isValidString(data.title, 2, 180)
         && (!('syllabusNotes' in data) || isValidString(data.syllabusNotes, 0, 2500))
         && isValidNumber(data.sortOrder, 0, 10000)
@@ -226,13 +290,14 @@ service cloud.firestore {
 
     function isValidStudyMaterial(data, materialId) {
       return data.keys().hasAll(['id', 'topicId', 'chapterId', 'subjectId', 'courseId', 'title', 'materialType', 'estimatedMinutes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'topicId', 'chapterId', 'subjectId', 'courseId', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'topicId', 'chapterId', 'subjectId', 'courseId', 'linkedCourseIds', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == materialId
         && isValidId(data.id)
         && isValidId(data.topicId)
         && isValidId(data.chapterId)
         && isValidId(data.subjectId)
         && isValidId(data.courseId)
+        && (!('linkedCourseIds' in data) || isValidIdList(data.linkedCourseIds, 50))
         && isValidString(data.title, 2, 200)
         && data.materialType in ['notes', 'summary', 'pyq_analysis', 'current_affairs', 'reference']
         && (!('contentMarkdown' in data) || isValidString(data.contentMarkdown, 0, 30000))
@@ -291,11 +356,12 @@ service cloud.firestore {
 
     function isValidTestPaper(data, testId) {
       return data.keys().hasAll(['id', 'examinationId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'examinationId', 'courseId', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'examinationId', 'courseId', 'linkedCourseIds', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == testId
         && isValidId(data.id)
         && isValidId(data.examinationId)
         && (!('courseId' in data) || isValidString(data.courseId, 0, 128))
+        && (!('linkedCourseIds' in data) || isValidIdList(data.linkedCourseIds, 50))
         && (!('subjectId' in data) || isValidString(data.subjectId, 0, 128))
         && (!('topicId' in data) || isValidString(data.topicId, 0, 128))
         && isValidString(data.title, 2, 200)
@@ -381,13 +447,21 @@ service cloud.firestore {
 
     function isValidAnnouncement(data, announcementId) {
       return data.keys().hasAll(['id', 'title', 'body', 'category', 'isPinned', 'isPublished', 'publishedAt', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'body', 'category', 'examinationId', 'isPinned', 'isPublished', 'publishedAt', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'body', 'category', 'examinationId', 'courseId', 'advertisementNumber', 'notificationDate', 'applicationStartDate', 'applicationEndDate', 'examDate', 'sourceUrl', 'vacancyCount', 'isPinned', 'isPublished', 'publishedAt', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == announcementId
         && isValidId(data.id)
         && isValidString(data.title, 2, 200)
         && isValidString(data.body, 2, 5000)
-        && data.category in ['exam_notice', 'syllabus', 'platform', 'current_affairs']
+        && data.category in ['exam_notice', 'syllabus', 'platform', 'current_affairs', 'advertisement']
         && (!('examinationId' in data) || isValidString(data.examinationId, 0, 128))
+        && (!('courseId' in data) || isValidString(data.courseId, 0, 128))
+        && (!('advertisementNumber' in data) || isValidString(data.advertisementNumber, 0, 120))
+        && (!('notificationDate' in data) || isValidString(data.notificationDate, 0, 30))
+        && (!('applicationStartDate' in data) || isValidString(data.applicationStartDate, 0, 30))
+        && (!('applicationEndDate' in data) || isValidString(data.applicationEndDate, 0, 30))
+        && (!('examDate' in data) || isValidString(data.examDate, 0, 60))
+        && (!('sourceUrl' in data) || isValidString(data.sourceUrl, 0, 1000))
+        && (!('vacancyCount' in data) || isValidString(data.vacancyCount, 0, 60))
         && data.isPinned is bool
         && data.isPublished is bool
         && data.publishedAt is timestamp
@@ -550,11 +624,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            hasCleanCreatedMeta(existing(), examId, ['id', 'title', 'code', 'category', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+            hasCleanCreatedMeta(existing(), examId, ['id', 'title', 'code', 'category', 'authorityName', 'authorityCode', 'officialPortalUrl', 'authorityType', 'department', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
             && incoming().createdBy == existing().createdBy
             && incoming().createdAt == existing().createdAt
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'code', 'category', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'updatedAt'])
-          ) || canAdminRepairLegacyDoc(examId, ['id', 'title', 'code', 'category', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'code', 'category', 'authorityName', 'authorityCode', 'officialPortalUrl', 'authorityType', 'department', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(examId, ['id', 'title', 'code', 'category', 'authorityName', 'authorityCode', 'officialPortalUrl', 'authorityType', 'department', 'description', 'eligibilitySummary', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
         );
       allow delete: if isValidId(examId) && isAdmin();
     }
@@ -577,13 +651,40 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            hasCleanCreatedMeta(existing(), courseId, ['id', 'examinationId', 'title', 'slug', 'summary', 'level', 'language', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+            hasCleanCreatedMeta(existing(), courseId, ['id', 'examinationId', 'title', 'slug', 'summary', 'level', 'language', 'catalogueCategory', 'authorityName', 'department', 'qualificationLevel', 'examMode', 'physicalTestRequired', 'typingTestRequired', 'technicalQualificationRequired', 'status', 'verificationStatus', 'eligibilityDetails', 'ageLimitSummary', 'selectionProcessSummary', 'examPatternSummary', 'physicalMedicalStandards', 'teachingQualificationNote', 'syllabusNotificationNo', 'syllabusYear', 'syllabusSourceUrl', 'syllabusVerifiedAt', 'activeSyllabusVersionId', 'externalSyllabusPdfUrl', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
             && incoming().createdBy == existing().createdBy
             && incoming().createdAt == existing().createdAt
-            && incoming().diff(existing()).affectedKeys().hasOnly(['examinationId', 'title', 'slug', 'summary', 'level', 'language', 'isPublished', 'sortOrder', 'updatedAt'])
-          ) || canAdminRepairLegacyDoc(courseId, ['id', 'examinationId', 'title', 'slug', 'summary', 'level', 'language', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['examinationId', 'title', 'slug', 'summary', 'level', 'language', 'catalogueCategory', 'authorityName', 'department', 'qualificationLevel', 'examMode', 'physicalTestRequired', 'typingTestRequired', 'technicalQualificationRequired', 'status', 'verificationStatus', 'eligibilityDetails', 'ageLimitSummary', 'selectionProcessSummary', 'examPatternSummary', 'physicalMedicalStandards', 'teachingQualificationNote', 'syllabusNotificationNo', 'syllabusYear', 'syllabusSourceUrl', 'syllabusVerifiedAt', 'activeSyllabusVersionId', 'externalSyllabusPdfUrl', 'isPublished', 'sortOrder', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(courseId, ['id', 'examinationId', 'title', 'slug', 'summary', 'level', 'language', 'catalogueCategory', 'authorityName', 'department', 'qualificationLevel', 'examMode', 'physicalTestRequired', 'typingTestRequired', 'technicalQualificationRequired', 'status', 'verificationStatus', 'eligibilityDetails', 'ageLimitSummary', 'selectionProcessSummary', 'examPatternSummary', 'physicalMedicalStandards', 'teachingQualificationNote', 'syllabusNotificationNo', 'syllabusYear', 'syllabusSourceUrl', 'syllabusVerifiedAt', 'activeSyllabusVersionId', 'externalSyllabusPdfUrl', 'isPublished', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'])
         );
       allow delete: if isValidId(courseId) && isAdmin();
+    }
+
+    // Versioned Official Syllabi & Exam Patterns (Parent: Course)
+    match /courseSyllabi/{syllabusId} {
+      allow get: if isValidId(syllabusId) && (isAdmin() || (isSignedIn() && existing().isPublished == true));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.isPublished == true);
+      allow create: if isValidId(syllabusId)
+        && isAdmin()
+        && isValidCourseSyllabusVersion(incoming(), syllabusId)
+        && exists(/databases/$(database)/documents/courses/$(incoming().courseId))
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(syllabusId)
+        && isAdmin()
+        && isValidCourseSyllabusVersion(incoming(), syllabusId)
+        && exists(/databases/$(database)/documents/courses/$(incoming().courseId))
+        && incoming().updatedAt == request.time
+        && (
+          (
+            hasCleanCreatedMeta(existing(), syllabusId, ['id', 'courseId', 'examinationId', 'versionLabel', 'notificationNumber', 'notificationYear', 'publishedDate', 'sourceUrl', 'verificationStatus', 'examPatternSummary', 'selectionProcessSummary', 'physicalMedicalStandards', 'eligibilityDetails', 'ageLimitSummary', 'stagesJson', 'notes', 'isActiveVersion', 'isArchived', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'examinationId', 'versionLabel', 'notificationNumber', 'notificationYear', 'publishedDate', 'sourceUrl', 'verificationStatus', 'examPatternSummary', 'selectionProcessSummary', 'physicalMedicalStandards', 'eligibilityDetails', 'ageLimitSummary', 'stagesJson', 'notes', 'isActiveVersion', 'isArchived', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(syllabusId, ['id', 'courseId', 'examinationId', 'versionLabel', 'notificationNumber', 'notificationYear', 'publishedDate', 'sourceUrl', 'verificationStatus', 'examPatternSummary', 'selectionProcessSummary', 'physicalMedicalStandards', 'eligibilityDetails', 'ageLimitSummary', 'stagesJson', 'notes', 'isActiveVersion', 'isArchived', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        );
+      allow delete: if isValidId(syllabusId) && isAdmin();
     }
 
     // Academic Hierarchy: Subjects (Parent: Course)
@@ -603,11 +704,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            hasCleanCreatedMeta(existing(), subjectId, ['id', 'courseId', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            hasCleanCreatedMeta(existing(), subjectId, ['id', 'courseId', 'linkedCourseIds', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
             && incoming().createdBy == existing().createdBy
             && incoming().createdAt == existing().createdAt
-            && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'updatedAt'])
-          ) || canAdminRepairLegacyDoc(subjectId, ['id', 'courseId', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'linkedCourseIds', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(subjectId, ['id', 'courseId', 'linkedCourseIds', 'examinationId', 'title', 'scope', 'description', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
         );
       allow delete: if isValidId(subjectId) && isAdmin();
     }
@@ -681,11 +782,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            hasCleanCreatedMeta(existing(), topicId, ['id', 'chapterId', 'unitId', 'subjectId', 'courseId', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            hasCleanCreatedMeta(existing(), topicId, ['id', 'chapterId', 'unitId', 'subjectId', 'courseId', 'linkedCourseIds', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
             && incoming().createdBy == existing().createdBy
             && incoming().createdAt == existing().createdAt
-            && incoming().diff(existing()).affectedKeys().hasOnly(['chapterId', 'unitId', 'subjectId', 'courseId', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'updatedAt'])
-          ) || canAdminRepairLegacyDoc(topicId, ['id', 'chapterId', 'unitId', 'subjectId', 'courseId', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['chapterId', 'unitId', 'subjectId', 'courseId', 'linkedCourseIds', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(topicId, ['id', 'chapterId', 'unitId', 'subjectId', 'courseId', 'linkedCourseIds', 'title', 'syllabusNotes', 'sortOrder', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
         );
       allow delete: if isValidId(topicId) && isAdmin();
     }
@@ -707,11 +808,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            hasCleanCreatedMeta(existing(), materialId, ['id', 'topicId', 'chapterId', 'subjectId', 'courseId', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            hasCleanCreatedMeta(existing(), materialId, ['id', 'topicId', 'chapterId', 'subjectId', 'courseId', 'linkedCourseIds', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
             && incoming().createdBy == existing().createdBy
             && incoming().createdAt == existing().createdAt
-            && incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'chapterId', 'subjectId', 'courseId', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'updatedAt'])
-          ) || canAdminRepairLegacyDoc(materialId, ['id', 'topicId', 'chapterId', 'subjectId', 'courseId', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'chapterId', 'subjectId', 'courseId', 'linkedCourseIds', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(materialId, ['id', 'topicId', 'chapterId', 'subjectId', 'courseId', 'linkedCourseIds', 'title', 'materialType', 'contentMarkdown', 'resourceUrl', 'estimatedMinutes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
         );
       allow delete: if isValidId(materialId) && isAdmin();
     }
@@ -759,11 +860,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            hasCleanCreatedMeta(existing(), testId, ['id', 'examinationId', 'courseId', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            hasCleanCreatedMeta(existing(), testId, ['id', 'examinationId', 'courseId', 'linkedCourseIds', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
             && incoming().createdBy == existing().createdBy
             && incoming().createdAt == existing().createdAt
-            && incoming().diff(existing()).affectedKeys().hasOnly(['examinationId', 'courseId', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'updatedAt'])
-          ) || canAdminRepairLegacyDoc(testId, ['id', 'examinationId', 'courseId', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['examinationId', 'courseId', 'linkedCourseIds', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(testId, ['id', 'examinationId', 'courseId', 'linkedCourseIds', 'subjectId', 'topicId', 'title', 'testType', 'durationMinutes', 'totalMarks', 'negativeMarking', 'questionCount', 'questionIds', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
         );
       allow delete: if isValidId(testId) && isAdmin();
     }
@@ -861,7 +962,7 @@ service cloud.firestore {
       allow delete: if isValidId(bookmarkId) && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
     }
 
-    // Platform Announcements
+    // Platform Announcements & Recruitment Advertisements
     match /announcements/{announcementId} {
       allow get: if isValidId(announcementId) && (isAdmin() || (isSignedIn() && existing().isPublished == true));
       allow list: if isAdmin() || (isSignedIn() && resource.data.isPublished == true);
@@ -877,11 +978,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            hasCleanCreatedMeta(existing(), announcementId, ['id', 'title', 'body', 'category', 'examinationId', 'isPinned', 'isPublished', 'publishedAt', 'createdBy', 'createdAt', 'updatedAt'])
+            hasCleanCreatedMeta(existing(), announcementId, ['id', 'title', 'body', 'category', 'examinationId', 'courseId', 'advertisementNumber', 'notificationDate', 'applicationStartDate', 'applicationEndDate', 'examDate', 'sourceUrl', 'vacancyCount', 'isPinned', 'isPublished', 'publishedAt', 'createdBy', 'createdAt', 'updatedAt'])
             && incoming().createdBy == existing().createdBy
             && incoming().createdAt == existing().createdAt
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'examinationId', 'isPinned', 'isPublished', 'publishedAt', 'updatedAt'])
-          ) || canAdminRepairLegacyDoc(announcementId, ['id', 'title', 'body', 'category', 'examinationId', 'isPinned', 'isPublished', 'publishedAt', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'examinationId', 'courseId', 'advertisementNumber', 'notificationDate', 'applicationStartDate', 'applicationEndDate', 'examDate', 'sourceUrl', 'vacancyCount', 'isPinned', 'isPublished', 'publishedAt', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(announcementId, ['id', 'title', 'body', 'category', 'examinationId', 'courseId', 'advertisementNumber', 'notificationDate', 'applicationStartDate', 'applicationEndDate', 'examDate', 'sourceUrl', 'vacancyCount', 'isPinned', 'isPublished', 'publishedAt', 'createdBy', 'createdAt', 'updatedAt'])
         );
       allow delete: if isValidId(announcementId) && isAdmin();
     }

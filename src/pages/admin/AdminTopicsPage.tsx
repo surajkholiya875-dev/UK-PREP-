@@ -14,6 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { LinkedCoursesSelector } from '../../components/admin/LinkedCoursesSelector';
 import { UnassignedSubjectRepairCard } from '../../components/admin/UnassignedSubjectRepairCard';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
@@ -91,6 +92,7 @@ export function AdminTopicsPage() {
 
   const [form, setForm] = useState({
     chapterId: '',
+    linkedCourseIds: [] as string[],
     title: '',
     syllabusNotes: '',
     sortOrder: 1,
@@ -814,6 +816,7 @@ export function AdminTopicsPage() {
     const fallbackChap = chaptersForSelectedSubject[0] ?? chapters[0];
     setForm({
       chapterId: fallbackChap?.id ?? '',
+      linkedCourseIds: [],
       title: '',
       syllabusNotes: '',
       sortOrder: 1,
@@ -867,6 +870,10 @@ export function AdminTopicsPage() {
     const isEdit = Boolean(editingId);
     const existingTopic = isEdit ? topics.find((t) => t.id === editingId) : undefined;
 
+    const cleanedLinkedCourses = form.linkedCourseIds
+      .filter((cid) => cid !== resolvedCourseId)
+      .slice(0, 50);
+
     try {
       await upsertAdminEntity<Topic>(
         'topics',
@@ -877,6 +884,9 @@ export function AdminTopicsPage() {
           unitId: chap.unitId,
           subjectId: resolvedSubjectId,
           courseId: resolvedCourseId,
+          ...(isEdit || cleanedLinkedCourses.length > 0
+            ? { linkedCourseIds: cleanedLinkedCourses }
+            : {}),
           title: trimmedTitle,
           syllabusNotes: clampString(form.syllabusNotes, 2500),
           sortOrder: Math.min(Math.max(0, Number(form.sortOrder) || 0), 10000),
@@ -946,6 +956,7 @@ export function AdminTopicsPage() {
       setEditingId(null);
       setForm((p) => ({
         ...p,
+        linkedCourseIds: [],
         title: '',
         syllabusNotes: '',
         sortOrder: (Number(p.sortOrder) || 0) + 1,
@@ -1667,6 +1678,22 @@ export function AdminTopicsPage() {
                       </label>
                     </div>
 
+                    <LinkedCoursesSelector
+                      courses={courses}
+                      examinations={examinations}
+                      primaryCourseId={
+                        subjectById.get(
+                          chapterById.get(form.chapterId)?.subjectId || selectedSubjectId
+                        )?.courseId
+                      }
+                      selectedIds={form.linkedCourseIds}
+                      onChange={(linkedCourseIds) =>
+                        setForm((p) => ({ ...p, linkedCourseIds }))
+                      }
+                      label="Also Share Topic with Additional Courses"
+                      helperText="Optionally assign this topic directly to additional courses beyond its parent subject's courses."
+                    />
+
                     <button
                       type="submit"
                       disabled={saving}
@@ -1736,8 +1763,13 @@ export function AdminTopicsPage() {
                         <div className="text-xs font-mono text-accent-text">
                           {subject?.title || t.subjectId} / {unit?.title || 'Unit'} /{' '}
                           {chapter?.title || t.chapterId} · #{t.sortOrder} · {matCount} notes ·{' '}
-                          {mcqCount} MCQs · {testCount} test{testCount === 1 ? '' : 's'} ·{' '}
-                          {t.isPublished ? 'Published' : 'Draft'}
+                          {mcqCount} MCQs · {testCount} test{testCount === 1 ? '' : 's'}
+                          {(t.linkedCourseIds?.length ?? 0) > 0
+                            ? ` · +${t.linkedCourseIds!.length} linked course${
+                                t.linkedCourseIds!.length === 1 ? '' : 's'
+                              }`
+                            : ''}{' '}
+                          · {t.isPublished ? 'Published' : 'Draft'}
                         </div>
                         <div className="mt-1 text-sm font-semibold text-ink">{t.title}</div>
                         {t.syllabusNotes && (
@@ -1755,6 +1787,7 @@ export function AdminTopicsPage() {
                             setSelectedSubjectId(resolvedSubjId);
                             setForm({
                               chapterId: t.chapterId,
+                              linkedCourseIds: t.linkedCourseIds ?? [],
                               title: t.title,
                               syllabusNotes: t.syllabusNotes ?? '',
                               sortOrder: t.sortOrder,

@@ -6,6 +6,7 @@ import {
   buildCanonicalSubjectGroups,
   CanonicalSubjectGroup,
   compareNaturalText,
+  isSubjectInCourse,
   resolveOrderedTopicsForSubjectIds,
 } from '../../lib/syllabusHierarchy';
 import { Chapter, Subject, Topic, Unit } from '../../types/academic';
@@ -42,16 +43,28 @@ export function SubjectCardsSection({
   const [sortBy, setSortBy] = useState<SubjectSortOption>('recommended');
 
   const subjectCards = useMemo<SubjectCardItem[]>(() => {
-    const allCanonicalGroups = buildCanonicalSubjectGroups(subjects);
-    const hasCourseScopedSubjects =
-      Boolean(courseId) && subjects.some((subject) => subject.courseId === courseId);
+    const directlyLinkedTopicSubjectIds = courseId
+      ? new Set(
+          topics
+            .filter(
+              (topic) =>
+                topic.courseId === courseId ||
+                (Array.isArray(topic.linkedCourseIds) && topic.linkedCourseIds.includes(courseId))
+            )
+            .map((topic) => topic.subjectId)
+            .filter(Boolean)
+        )
+      : null;
 
-    const visibleGroups =
-      courseId && hasCourseScopedSubjects
-        ? allCanonicalGroups.filter((group) =>
-            group.memberSubjects.some((subject) => subject.courseId === courseId)
-          )
-        : allCanonicalGroups;
+    const scopedSubjects = courseId
+      ? subjects.filter(
+          (subject) =>
+            isSubjectInCourse(subject, courseId) ||
+            Boolean(directlyLinkedTopicSubjectIds?.has(subject.id))
+        )
+      : subjects;
+
+    const visibleGroups = buildCanonicalSubjectGroups(scopedSubjects, { courseId });
 
     return visibleGroups.map((group, recommendedIndex) => {
       const subjectIds = new Set(group.memberSubjects.map((item) => item.id));

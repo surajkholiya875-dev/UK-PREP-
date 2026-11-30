@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   Library,
   Newspaper,
+  ScrollText,
   Settings,
   TrendingUp,
   UserCircle,
@@ -24,7 +25,7 @@ import { NavItem } from '../components/ui/AppShell';
 
 export const STUDENT_NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', to: '/student/dashboard', icon: LayoutDashboard, section: 'Overview' },
-  { label: 'Courses', to: '/student/courses', icon: BookOpen, section: 'Overview' },
+  { label: 'Govt Jobs & Courses', to: '/student/courses', icon: BookOpen, section: 'Overview' },
   { label: 'Subjects', to: '/student/syllabus', icon: Library, section: 'Learning' },
   { label: 'Topics', to: '/student/topics', icon: FolderTree, section: 'Learning' },
   { label: 'Tests & Mock Exams', to: '/student/tests', icon: ClipboardCheck, section: 'Assessment' },
@@ -41,6 +42,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { label: 'Data Import / Export', to: '/admin/import-export', icon: Database, section: 'Workspace' },
   { label: 'Examinations', to: '/admin/examinations', icon: Award, section: 'Academic Hierarchy' },
   { label: 'Course Catalogue', to: '/admin/courses', icon: Library, section: 'Academic Hierarchy' },
+  { label: 'Syllabi & Patterns', to: '/admin/syllabi', icon: ScrollText, section: 'Academic Hierarchy' },
   { label: 'Subject Management', to: '/admin/subjects', icon: BookOpen, section: 'Academic Hierarchy' },
   { label: 'Units & Chapters', to: '/admin/units-chapters', icon: Layers, section: 'Academic Hierarchy' },
   { label: 'Topics', to: '/admin/topics', icon: FolderTree, section: 'Academic Hierarchy' },

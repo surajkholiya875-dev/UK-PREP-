@@ -2,11 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Eye, Pencil, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { CascadingTopicSelector } from '../../components/admin/CascadingTopicSelector';
+import { LinkedCoursesSelector } from '../../components/admin/LinkedCoursesSelector';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { ADMIN_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
-import { compareNaturalText, safeSortOrder } from '../../lib/syllabusHierarchy';
+import { compareNaturalText, isTestInCourse, safeSortOrder } from '../../lib/syllabusHierarchy';
 import {
   clampString,
   deleteAdminEntity,
@@ -59,11 +60,14 @@ export function AdminTestsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
   const [topicFilter, setTopicFilter] = useState('');
+  const [courseFilter, setCourseFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | TestType>('all');
 
   const [form, setForm] = useState({
     examinationId: '',
+    courseId: '',
+    linkedCourseIds: [] as string[],
     subjectId: '',
     topicId: '',
     title: '',
@@ -204,6 +208,8 @@ export function AdminTestsPage() {
     setSelectedQids([]);
     setForm((p) => ({
       examinationId: p.examinationId || exams[0]?.id || '',
+      courseId: '',
+      linkedCourseIds: [],
       subjectId: '',
       topicId: '',
       title: '',
@@ -291,6 +297,7 @@ export function AdminTestsPage() {
       '';
     const resolvedSubject = resolvedSubjectId ? subjectMap.get(resolvedSubjectId) : undefined;
     const candidateCourseIds = [
+      form.courseId,
       resolvedSubject?.courseId,
       selectedTopic?.courseId,
       selectedTopicUnit?.courseId,
@@ -300,6 +307,9 @@ export function AdminTestsPage() {
       candidateCourseIds.find((cid) => validCourseIds.has(cid)) ||
       candidateCourseIds[0] ||
       '';
+    const cleanedLinkedCourseIds = form.linkedCourseIds.filter(
+      (cid) => cid !== resolvedCourseId && validCourseIds.has(cid)
+    );
 
     const isEdit = Boolean(editingId);
     const id = editingId ?? generateSafeId('tst');
@@ -317,6 +327,7 @@ export function AdminTestsPage() {
           id,
           examinationId: form.examinationId,
           courseId: resolvedCourseId,
+          ...(cleanedLinkedCourseIds.length > 0 ? { linkedCourseIds: cleanedLinkedCourseIds } : {}),
           subjectId: resolvedSubjectId,
           topicId: selectedTopic?.id || '',
           title: clampString(form.title, 200),
@@ -373,6 +384,7 @@ export function AdminTestsPage() {
   const displayedTests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return tests.filter((t) => {
+      if (courseFilter && !isTestInCourse(t, courseFilter)) return false;
       if (subjectFilter && t.subjectId !== subjectFilter) return false;
       if (topicFilter && t.topicId !== topicFilter) return false;
       if (statusFilter === 'published' && !t.isPublished) return false;
@@ -387,7 +399,7 @@ export function AdminTestsPage() {
       }
       return true;
     });
-  }, [tests, subjectFilter, topicFilter, statusFilter, typeFilter, searchQuery, topicMap]);
+  }, [tests, courseFilter, subjectFilter, topicFilter, statusFilter, typeFilter, searchQuery, topicMap]);
 
   return (
     <AppShell
@@ -518,6 +530,7 @@ export function AdminTestsPage() {
                       ...p,
                       topicId,
                       subjectId,
+                      courseId: resolvedCid || p.courseId,
                       examinationId:
                         nextCourse?.examinationId ||
                         nextSubj?.examinationId ||
@@ -528,7 +541,7 @@ export function AdminTestsPage() {
 
                 <div>
                   <label htmlFor="tst-exam" className="block text-xs font-medium text-ink-muted mb-1">
-                    Examination
+                    Examination / Recruiting Authority
                   </label>
                   <select
                     id="tst-exam"
@@ -543,6 +556,43 @@ export function AdminTestsPage() {
                     ))}
                   </select>
                 </div>
+
+                <div>
+                  <label htmlFor="tst-course" className="block text-xs font-medium text-ink-muted mb-1">
+                    Primary Target Course
+                  </label>
+                  <select
+                    id="tst-course"
+                    value={form.courseId}
+                    onChange={(e) => {
+                      const nextCourseId = e.target.value;
+                      const nextCourse = courses.find((c) => c.id === nextCourseId);
+                      setForm((p) => ({
+                        ...p,
+                        courseId: nextCourseId,
+                        examinationId: nextCourse?.examinationId || p.examinationId,
+                      }));
+                    }}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-edge-strong bg-field text-ink"
+                  >
+                    <option value="">Auto-detect from Subject / Topic</option>
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <LinkedCoursesSelector
+                  courses={courses}
+                  examinations={exams}
+                  primaryCourseId={form.courseId}
+                  selectedIds={form.linkedCourseIds}
+                  onChange={(linkedCourseIds) => setForm((p) => ({ ...p, linkedCourseIds }))}
+                  label="Also Link Mock / Sectional Test to Other Courses"
+                  helperText="Make this test appear inside additional Uttarakhand Government Job courses without duplicating question lists."
+                />
 
                 <div>
                   <label htmlFor="tst-title" className="block text-xs font-medium text-ink-muted mb-1">
@@ -728,7 +778,20 @@ export function AdminTestsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <select
+                  aria-label="Filter by course"
+                  value={courseFilter}
+                  onChange={(e) => setCourseFilter(e.target.value)}
+                  className="px-2.5 py-1.5 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                >
+                  <option value="">All Courses</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </select>
                 <select
                   aria-label="Filter by subject"
                   value={subjectFilter}
@@ -849,6 +912,8 @@ export function AdminTestsPage() {
                             setSelectedQids(Array.isArray(t.questionIds) ? t.questionIds : []);
                             setForm({
                               examinationId: t.examinationId,
+                              courseId: t.courseId ?? '',
+                              linkedCourseIds: t.linkedCourseIds ?? [],
                               subjectId: t.subjectId ?? '',
                               topicId: t.topicId ?? '',
                               title: t.title,

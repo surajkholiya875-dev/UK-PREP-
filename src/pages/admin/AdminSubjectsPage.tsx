@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, GitMerge, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { LinkedCoursesSelector } from '../../components/admin/LinkedCoursesSelector';
 import { OrphanedCourseRepairCard } from '../../components/admin/OrphanedCourseRepairCard';
 import { UnassignedSubjectRepairCard } from '../../components/admin/UnassignedSubjectRepairCard';
 import { AppShell } from '../../components/ui/AppShell';
@@ -59,6 +60,7 @@ export function AdminSubjectsPage() {
 
   const [form, setForm] = useState({
     courseId: '',
+    linkedCourseIds: [] as string[],
     title: '',
     scope: 'general' as SubjectScope,
     description: '',
@@ -142,6 +144,7 @@ export function AdminSubjectsPage() {
     }
     setForm({
       courseId: matchingCourse?.id ?? '',
+      linkedCourseIds: [],
       title: '',
       scope: 'general',
       description: '',
@@ -346,12 +349,19 @@ export function AdminSubjectsPage() {
     setNotice(null);
 
     try {
+      const cleanedLinkedCourses = form.linkedCourseIds
+        .filter((cid) => cid !== parentCourse.id)
+        .slice(0, 50);
+
       await upsertAdminEntity<Subject>(
         'subjects',
         id,
         {
           id,
           courseId: parentCourse.id,
+          ...(isEdit || cleanedLinkedCourses.length > 0
+            ? { linkedCourseIds: cleanedLinkedCourses }
+            : {}),
           examinationId: parentCourse.examinationId,
           title: trimmedTitle,
           scope: form.scope,
@@ -780,6 +790,16 @@ export function AdminSubjectsPage() {
                   )}
                 </div>
 
+                <LinkedCoursesSelector
+                  courses={courses}
+                  examinations={examinations}
+                  primaryCourseId={form.courseId}
+                  selectedIds={form.linkedCourseIds}
+                  onChange={(linkedCourseIds) => setForm((p) => ({ ...p, linkedCourseIds }))}
+                  label="Also Link Subject to Other Courses"
+                  helperText="Common subjects like Uttarakhand GK, General Hindi, Polity, or Reasoning can appear inside multiple exam courses without duplicating topics."
+                />
+
                 <div>
                   <label
                     htmlFor="subj-template"
@@ -990,6 +1010,15 @@ export function AdminSubjectsPage() {
                           <span>
                             {topicCount} topic{topicCount === 1 ? '' : 's'}
                           </span>
+                          {(s.linkedCourseIds?.length ?? 0) > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="tabular-nums">
+                                +{s.linkedCourseIds!.length} linked course
+                                {s.linkedCourseIds!.length === 1 ? '' : 's'}
+                              </span>
+                            </>
+                          )}
                           <span>·</span>
                           <span>{s.isPublished ? 'Published' : 'Draft'}</span>
                         </div>
@@ -1018,6 +1047,7 @@ export function AdminSubjectsPage() {
                             setSelectedExaminationId(resolvedExamId);
                             setForm({
                               courseId: s.courseId,
+                              linkedCourseIds: s.linkedCourseIds ?? [],
                               title: s.title,
                               scope: s.scope,
                               description: s.description || '',

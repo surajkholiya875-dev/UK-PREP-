@@ -27,6 +27,7 @@ import {
   Bookmark,
   Chapter,
   Course,
+  CourseSyllabusVersion,
   CurrentAffairsEntry,
   Enrollment,
   Examination,
@@ -698,6 +699,7 @@ export async function savePlatformSettings(
 export type AcademicCollectionsBundle = {
   examinations: Examination[];
   courses: Course[];
+  courseSyllabi?: CourseSyllabusVersion[];
   subjects: Subject[];
   units: Unit[];
   chapters: Chapter[];

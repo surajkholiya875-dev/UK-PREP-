@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ExternalLink, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { ADMIN_NAV_ITEMS } from '../../config/navigation';
@@ -12,7 +12,7 @@ import {
   generateSafeId,
   upsertAdminEntity,
 } from '../../services/firestoreService';
-import { ExamCategory, Examination } from '../../types/academic';
+import { AuthorityType, ExamCategory, Examination } from '../../types/academic';
 
 export function AdminExaminationsPage() {
   const { firebaseUser } = useAuth();
@@ -29,6 +29,11 @@ export function AdminExaminationsPage() {
     title: '',
     code: '',
     category: 'UKPSC' as ExamCategory,
+    authorityName: '',
+    authorityCode: '',
+    authorityType: 'commission' as AuthorityType,
+    department: '',
+    officialPortalUrl: '',
     description: '',
     eligibilitySummary: '',
     sortOrder: 1,
@@ -58,6 +63,11 @@ export function AdminExaminationsPage() {
       title: '',
       code: '',
       category: 'UKPSC',
+      authorityName: '',
+      authorityCode: '',
+      authorityType: 'commission',
+      department: '',
+      officialPortalUrl: '',
       description: '',
       eligibilitySummary: '',
       sortOrder: items.length + 1,
@@ -104,6 +114,11 @@ export function AdminExaminationsPage() {
           title: trimmedTitle,
           code: trimmedCode,
           category: form.category,
+          authorityName: clampString(form.authorityName, 160),
+          authorityCode: clampString(form.authorityCode, 40),
+          authorityType: form.authorityType,
+          department: clampString(form.department, 160),
+          officialPortalUrl: clampString(form.officialPortalUrl, 500),
           description: clampString(form.description, 2000),
           eligibilitySummary: clampString(form.eligibilitySummary, 1000),
           sortOrder: Math.min(Math.max(0, Number(form.sortOrder) || 0), 10000),
@@ -128,6 +143,11 @@ export function AdminExaminationsPage() {
       title: exam.title,
       code: exam.code,
       category: exam.category,
+      authorityName: exam.authorityName || '',
+      authorityCode: exam.authorityCode || '',
+      authorityType: exam.authorityType || 'commission',
+      department: exam.department || '',
+      officialPortalUrl: exam.officialPortalUrl || '',
       description: exam.description || '',
       eligibilitySummary: exam.eligibilitySummary || '',
       sortOrder: exam.sortOrder,
@@ -238,17 +258,100 @@ export function AdminExaminationsPage() {
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="exam-auth-name" className="block text-xs font-medium text-ink-muted mb-1">
+                  Recruiting Authority
+                </label>
+                <input
+                  id="exam-auth-name"
+                  type="text"
+                  maxLength={160}
+                  value={form.authorityName}
+                  onChange={(e) => setForm((p) => ({ ...p, authorityName: e.target.value }))}
+                  placeholder="e.g., Uttarakhand Public Service Commission"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                />
+              </div>
+              <div>
+                <label htmlFor="exam-auth-type" className="block text-xs font-medium text-ink-muted mb-1">
+                  Authority Type
+                </label>
+                <select
+                  id="exam-auth-type"
+                  value={form.authorityType}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, authorityType: e.target.value as AuthorityType }))
+                  }
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                >
+                  <option value="constitutional">Constitutional Commission</option>
+                  <option value="commission">Selection Commission</option>
+                  <option value="department">State Department</option>
+                  <option value="board">State Board</option>
+                  <option value="court">High Court / Judicial</option>
+                  <option value="other">Other Authority</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="exam-dept" className="block text-xs font-medium text-ink-muted mb-1">
+                  Department / Wing
+                </label>
+                <input
+                  id="exam-dept"
+                  type="text"
+                  maxLength={160}
+                  value={form.department}
+                  onChange={(e) => setForm((p) => ({ ...p, department: e.target.value }))}
+                  placeholder="e.g., Home / Revenue / Education"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                />
+              </div>
+              <div>
+                <label htmlFor="exam-portal" className="block text-xs font-medium text-ink-muted mb-1">
+                  Official Portal URL
+                </label>
+                <input
+                  id="exam-portal"
+                  type="url"
+                  maxLength={500}
+                  value={form.officialPortalUrl}
+                  onChange={(e) => setForm((p) => ({ ...p, officialPortalUrl: e.target.value }))}
+                  placeholder="https://psc.uk.gov.in/"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                />
+              </div>
+            </div>
+
             <div>
               <label htmlFor="exam-desc" className="block text-xs font-medium text-ink-muted mb-1">
                 Description
               </label>
               <textarea
                 id="exam-desc"
-                rows={3}
+                rows={2}
                 maxLength={2000}
                 value={form.description}
                 onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-edge-strong bg-field text-ink focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="exam-elig" className="block text-xs font-medium text-ink-muted mb-1">
+                General Eligibility Summary
+              </label>
+              <input
+                id="exam-elig"
+                type="text"
+                maxLength={1000}
+                value={form.eligibilitySummary}
+                onChange={(e) => setForm((p) => ({ ...p, eligibilitySummary: e.target.value }))}
+                placeholder="Default qualification & age limit notes..."
+                className="w-full px-3 py-2 text-xs rounded-lg border border-edge-strong bg-field text-ink"
               />
             </div>
 
@@ -326,15 +429,33 @@ export function AdminExaminationsPage() {
                 <div key={item.id} className="p-4 flex items-start justify-between gap-4">
                   <div>
                     <div className="text-xs font-mono text-accent-text">
-                      {item.category} · {item.code} · {item.isPublished ? 'Published' : 'Draft'}
+                      {item.category} · {item.code}
+                      {item.authorityType ? ` · ${item.authorityType}` : ''} ·{' '}
+                      {item.isPublished ? 'Published' : 'Draft'}
                     </div>
                     <h3 className="mt-1 text-sm font-semibold text-ink">
                       {item.title}
                     </h3>
+                    {(item.authorityName || item.department) && (
+                      <div className="mt-0.5 text-[11px] text-ink-faint">
+                        {[item.authorityName, item.department].filter(Boolean).join(' · ')}
+                      </div>
+                    )}
                     {item.description && (
                       <p className="mt-1 text-xs text-ink-muted">
                         {item.description}
                       </p>
+                    )}
+                    {item.officialPortalUrl && (
+                      <a
+                        href={item.officialPortalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-accent-text hover:underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>{item.officialPortalUrl}</span>
+                      </a>
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">

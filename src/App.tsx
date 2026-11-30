@@ -39,6 +39,7 @@ import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { AdminStudentsPage } from './pages/admin/AdminStudentsPage';
 import { AdminStudyMaterialsPage } from './pages/admin/AdminStudyMaterialsPage';
 import { AdminSubjectsPage } from './pages/admin/AdminSubjectsPage';
+import { AdminSyllabiPage } from './pages/admin/AdminSyllabiPage';
 import { AdminTestsPage } from './pages/admin/AdminTestsPage';
 import { AdminTopicsPage } from './pages/admin/AdminTopicsPage';
 import { AdminUnitsChaptersPage } from './pages/admin/AdminUnitsChaptersPage';
@@ -60,6 +61,7 @@ export default function App() {
               <Route path="/student" element={<Navigate to="/student/dashboard" replace />} />
               <Route path="/student/dashboard" element={<StudentRoute><StudentDashboardPage /></StudentRoute>} />
               <Route path="/student/courses" element={<StudentRoute><MyCoursesPage /></StudentRoute>} />
+              <Route path="/student/govt-jobs" element={<StudentRoute><MyCoursesPage /></StudentRoute>} />
               <Route path="/student/catalogue" element={<Navigate to="/student/courses" replace />} />
               <Route path="/courses/:courseId/syllabus" element={<StudentRoute><UkpscSyllabusPage /></StudentRoute>} />
               <Route path="/student/courses/:courseId" element={<StudentRoute><CourseDetailPage /></StudentRoute>} />
@@ -88,6 +90,7 @@ export default function App() {
               <Route path="/admin/students" element={<AdminRoute><AdminStudentsPage /></AdminRoute>} />
               <Route path="/admin/examinations" element={<AdminRoute><AdminExaminationsPage /></AdminRoute>} />
               <Route path="/admin/courses" element={<AdminRoute><AdminCoursesPage /></AdminRoute>} />
+              <Route path="/admin/syllabi" element={<AdminRoute><AdminSyllabiPage /></AdminRoute>} />
               <Route path="/admin/subjects" element={<AdminRoute><AdminSubjectsPage /></AdminRoute>} />
               <Route path="/admin/units-chapters" element={<AdminRoute><AdminUnitsChaptersPage /></AdminRoute>} />
               <Route path="/admin/topics" element={<AdminRoute><AdminTopicsPage /></AdminRoute>} />

@@ -283,10 +283,65 @@ export function formatSubjectDisplayTitle(rawTitle: string): string {
     .join(' ');
 }
 
-export function buildCanonicalSubjectGroups(subjects: Subject[]): CanonicalSubjectGroup[] {
-  const visibleRawSubjects = subjects.filter(
-    (subject) => !EXCLUDED_RAW_SUBJECT_NAMES.has(normalizeTextKey(subject.title))
-  );
+export function isSubjectInCourse(subject: Subject, courseId?: string): boolean {
+  if (!courseId) return true;
+  if (subject.courseId === courseId) return true;
+  return Array.isArray(subject.linkedCourseIds) && subject.linkedCourseIds.includes(courseId);
+}
+
+export function isTopicInCourse(
+  topic: Topic,
+  courseId: string,
+  courseSubjectIds?: Set<string>
+): boolean {
+  if (topic.courseId === courseId) return true;
+  if (Array.isArray(topic.linkedCourseIds) && topic.linkedCourseIds.includes(courseId)) return true;
+  if (courseSubjectIds && courseSubjectIds.has(topic.subjectId)) return true;
+  return false;
+}
+
+export function isMaterialInCourse(
+  material: StudyMaterial,
+  courseId: string,
+  courseSubjectIds?: Set<string>
+): boolean {
+  if (material.courseId === courseId) return true;
+  if (Array.isArray(material.linkedCourseIds) && material.linkedCourseIds.includes(courseId)) return true;
+  if (courseSubjectIds && courseSubjectIds.has(material.subjectId)) return true;
+  return false;
+}
+
+export function isTestInCourse(test: TestPaper, courseId: string): boolean {
+  if (test.courseId === courseId) return true;
+  return Array.isArray(test.linkedCourseIds) && test.linkedCourseIds.includes(courseId);
+}
+
+function isLegacyUkpscPcsCourseContext(courseId?: string): boolean {
+  if (!courseId) return true;
+  const lower = courseId.toLowerCase();
+  return lower.includes('ukpcs') || lower.includes('ukpsc-pcs') || lower.includes('ukpsc_pcs');
+}
+
+export interface BuildSubjectGroupsOptions {
+  courseId?: string;
+  includeAllSubjects?: boolean;
+}
+
+export function buildCanonicalSubjectGroups(
+  subjects: Subject[],
+  options?: BuildSubjectGroupsOptions
+): CanonicalSubjectGroup[] {
+  const applyUkpscExclusion =
+    !options?.includeAllSubjects &&
+    (options?.courseId ? isLegacyUkpscPcsCourseContext(options.courseId) : true);
+
+  const visibleRawSubjects = subjects.filter((subject) => {
+    if (!applyUkpscExclusion) return true;
+    // Only filter legacy UKPCS PCS noise subjects when the subject actually belongs primarily to UKPCS
+    const isUkpscRow = isLegacyUkpscPcsCourseContext(subject.courseId);
+    if (!isUkpscRow) return true;
+    return !EXCLUDED_RAW_SUBJECT_NAMES.has(normalizeTextKey(subject.title));
+  });
 
   const buckets = new Map<
     string,
@@ -367,7 +422,13 @@ export function findSubjectGroupByParam(
   subjectParam: string,
   courseId?: string
 ): CanonicalSubjectGroup | null {
-  const groups = buildCanonicalSubjectGroups(subjects);
+  const scopedSubjects = courseId
+    ? subjects.filter((subject) => isSubjectInCourse(subject, courseId))
+    : subjects;
+  const groups = buildCanonicalSubjectGroups(scopedSubjects.length > 0 ? scopedSubjects : subjects, {
+    courseId,
+    includeAllSubjects: true,
+  });
   const decodedParam = subjectParam.trim();
   const normalizedParam = normalizeTextKey(decodedParam);
 
@@ -381,7 +442,7 @@ export function findSubjectGroupByParam(
     const courseScopedMatch = groups.find(
       (group) =>
         matchesParam(group) &&
-        group.memberSubjects.some((member) => member.courseId === courseId)
+        group.memberSubjects.some((member) => isSubjectInCourse(member, courseId))
     );
     if (courseScopedMatch) return courseScopedMatch;
   }

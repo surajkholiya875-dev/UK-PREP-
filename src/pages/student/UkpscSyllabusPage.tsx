@@ -15,6 +15,7 @@ import {
 import { AppShell } from '../../components/ui/AppShell';
 import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
+import { SyllabusStagePayload } from '../../data/uttarakhandGovtJobsCatalog';
 import {
   getAllUkpscSyllabusTopicIds,
   SyllabusPaper,
@@ -27,8 +28,16 @@ import {
   UKPSC_PRELIMS_PAPERS,
   UKPSC_PCS_2024_METADATA,
 } from '../../data/ukpscPcs2024Syllabus';
-import { fetchPublishedCollection } from '../../services/firestoreService';
-import { Course } from '../../types/academic';
+import {
+  inferCourseCatalogueMetadata,
+  isPrimaryUkpcsCourse,
+  parseSyllabusStagesJson,
+} from '../../lib/govtJobsCatalogSync';
+import {
+  fetchPublishedCollection,
+  subscribePublishedCollection,
+} from '../../services/firestoreService';
+import { Course, CourseSyllabusVersion, Examination } from '../../types/academic';
 
 type SyllabusTabId = SyllabusStageId | 'scheme';
 
@@ -168,7 +177,14 @@ export function UkpscSyllabusPage() {
   const { firebaseUser } = useAuth();
   const storageKey = getStorageKey(firebaseUser?.uid);
 
-  const [courseTitle, setCourseTitle] = useState<string | null>(null);
+  const [loadingCourse, setLoadingCourse] = useState(Boolean(courseId));
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [exams, setExams] = useState<Examination[]>([]);
+  const [courseSyllabi, setCourseSyllabi] = useState<CourseSyllabusVersion[]>([]);
+  const [selectedVersionId, setSelectedVersionId] = useState<string>('baseline_ukpsc_2024');
+  const [dynamicStageId, setDynamicStageId] = useState<string>('');
+  const [dynamicSearch, setDynamicSearch] = useState('');
+  const [expandedDynamicPapers, setExpandedDynamicPapers] = useState<Record<string, boolean>>({});
   const [activeTab, setActiveTab] = useState<SyllabusTabId>('prelims');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
@@ -207,24 +223,128 @@ export function UkpscSyllabusPage() {
   }, [storageKey]);
 
   useEffect(() => {
-    if (!courseId || !firebaseUser) {
-      setCourseTitle(null);
+    if (!firebaseUser) {
+      setLoadingCourse(false);
       return;
     }
     let cancelled = false;
-    fetchPublishedCollection<Course>('courses')
-      .then((courses) => {
+    setLoadingCourse(Boolean(courseId));
+
+    Promise.all([
+      fetchPublishedCollection<Course>('courses'),
+      fetchPublishedCollection<Examination>('examinations'),
+      fetchPublishedCollection<CourseSyllabusVersion>('courseSyllabi'),
+    ])
+      .then(([crs, exms, syls]) => {
         if (cancelled) return;
-        const match = courses.find((c) => c.id === courseId);
-        setCourseTitle(match?.title || null);
+        setCourses(crs);
+        setExams(exms);
+        setCourseSyllabi(syls);
       })
       .catch(() => {
-        if (!cancelled) setCourseTitle(null);
+        // Non-blocking fallback for baseline UKPSC view
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCourse(false);
       });
+
+    const unsubCourses = subscribePublishedCollection<Course>('courses', setCourses);
+    const unsubExams = subscribePublishedCollection<Examination>('examinations', setExams);
+    const unsubSyllabi = subscribePublishedCollection<CourseSyllabusVersion>(
+      'courseSyllabi',
+      setCourseSyllabi
+    );
+
     return () => {
       cancelled = true;
+      unsubCourses();
+      unsubExams();
+      unsubSyllabi();
     };
   }, [courseId, firebaseUser]);
+
+  const currentCourse = useMemo(
+    () => (courseId ? courses.find((c) => c.id === courseId) ?? null : null),
+    [courses, courseId]
+  );
+  const currentExam = useMemo(
+    () => (currentCourse ? exams.find((e) => e.id === currentCourse.examinationId) ?? null : null),
+    [currentCourse, exams]
+  );
+  const currentMeta = useMemo(
+    () =>
+      currentCourse
+        ? inferCourseCatalogueMetadata(currentCourse, currentExam ?? undefined)
+        : null,
+    [currentCourse, currentExam]
+  );
+  const isUkpcsBaselineCourse = useMemo(() => {
+    if (!courseId) return true;
+    if (!currentCourse) {
+      const lower = courseId.toLowerCase();
+      return lower === 'ukpcs' || lower.includes('ukpsc-pcs') || lower.includes('ukpsc_pcs');
+    }
+    return isPrimaryUkpcsCourse(currentCourse, currentExam ?? undefined);
+  }, [courseId, currentCourse, currentExam]);
+
+  const courseTitle = currentCourse?.title ?? null;
+
+  const versionsForCourse = useMemo(() => {
+    if (!courseId) return [];
+    return courseSyllabi
+      .filter((s) => s.courseId === courseId)
+      .sort(
+        (a, b) =>
+          Number(b.isActiveVersion) - Number(a.isActiveVersion) ||
+          Number(a.isArchived) - Number(b.isArchived) ||
+          (b.notificationYear || '').localeCompare(a.notificationYear || '')
+      );
+  }, [courseId, courseSyllabi]);
+
+  useEffect(() => {
+    if (isUkpcsBaselineCourse) {
+      const customActive = versionsForCourse.find(
+        (v) => v.isActiveVersion && !v.isArchived && v.id !== 'ukpcs-syllabus-2024'
+      );
+      setSelectedVersionId(customActive ? customActive.id : 'baseline_ukpsc_2024');
+    } else if (versionsForCourse.length > 0) {
+      const active =
+        versionsForCourse.find((v) => v.isActiveVersion && !v.isArchived) ??
+        versionsForCourse[0];
+      setSelectedVersionId(active.id);
+    } else {
+      setSelectedVersionId('');
+    }
+    setDynamicSearch('');
+  }, [courseId, isUkpcsBaselineCourse, versionsForCourse]);
+
+  const selectedCustomVersion = useMemo(
+    () =>
+      selectedVersionId && selectedVersionId !== 'baseline_ukpsc_2024'
+        ? versionsForCourse.find((v) => v.id === selectedVersionId) ?? null
+        : null,
+    [selectedVersionId, versionsForCourse]
+  );
+
+  const parsedDynamicStages = useMemo<SyllabusStagePayload[]>(
+    () => parseSyllabusStagesJson(selectedCustomVersion?.stagesJson),
+    [selectedCustomVersion?.stagesJson]
+  );
+
+  useEffect(() => {
+    if (parsedDynamicStages.length > 0) {
+      setDynamicStageId(parsedDynamicStages[0].id);
+      const initialExpanded: Record<string, boolean> = {};
+      for (const st of parsedDynamicStages) {
+        for (const paper of st.papers) {
+          initialExpanded[paper.id] = true;
+        }
+      }
+      setExpandedDynamicPapers(initialExpanded);
+    } else {
+      setDynamicStageId('');
+    }
+  }, [parsedDynamicStages]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const isSearching = normalizedQuery.length > 0;
@@ -320,12 +440,23 @@ export function UkpscSyllabusPage() {
   const backHref = courseId ? `/student/courses/${encodeURIComponent(courseId)}` : '/student/courses';
   const backLabel = courseTitle ? `Back to ${courseTitle}` : 'Back to Course';
 
+  const useUkpscBuiltInView =
+    isUkpcsBaselineCourse &&
+    (!selectedCustomVersion || selectedCustomVersion.id === 'ukpcs-syllabus-2024');
+
+  const activeDynamicStage =
+    parsedDynamicStages.find((s) => s.id === dynamicStageId) ?? parsedDynamicStages[0] ?? null;
+
+  const effectivePageTitle = useUkpscBuiltInView
+    ? 'UKPSC PCS — Official Examination Syllabus'
+    : `${courseTitle || 'Examination'} — Official Syllabus`;
+
   return (
     <AppShell
       workspaceTitle="Student LMS"
       navItems={STUDENT_NAV_ITEMS}
-      pageTitle="UKPSC PCS — Official Examination Syllabus"
-      breadcrumb={`UK Prep / Student / ${courseTitle ? `${courseTitle} / ` : ''}UKPSC Syllabus`}
+      pageTitle={effectivePageTitle}
+      breadcrumb={`UK Prep / Student / ${courseTitle ? `${courseTitle} / ` : ''}Official Syllabus`}
       headerAction={
         <Link
           to={backHref}
@@ -337,7 +468,335 @@ export function UkpscSyllabusPage() {
       }
     >
       <div className="space-y-6">
-        {/* Official Source & Progress Overview */}
+        {/* Time-Based Syllabus Version Switcher (whenever version history exists) */}
+        {courseId && (versionsForCourse.length > 0 || isUkpcsBaselineCourse) && (
+          <div className="bg-panel border border-edge rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-ink-muted">
+              <strong className="text-ink">Syllabus Version / Notification:</strong>{' '}
+              Switch between active and archived official syllabus updates over time.
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isUkpcsBaselineCourse && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedVersionId('baseline_ukpsc_2024')}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                    useUkpscBuiltInView
+                      ? 'border-amber-400 bg-amber-400 font-semibold text-slate-950'
+                      : 'border-edge bg-field text-ink-muted hover:border-amber-400/60 hover:text-ink'
+                  }`}
+                >
+                  UKPSC PCS 2024 (Official Full Tree)
+                </button>
+              )}
+              {versionsForCourse
+                .filter((v) => !(isUkpcsBaselineCourse && v.id === 'ukpcs-syllabus-2024'))
+                .map((ver) => {
+                  const selected = selectedVersionId === ver.id;
+                  return (
+                    <button
+                      key={ver.id}
+                      type="button"
+                      onClick={() => setSelectedVersionId(ver.id)}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                        selected
+                          ? 'border-amber-400 bg-amber-400 font-semibold text-slate-950'
+                          : 'border-edge bg-field text-ink-muted hover:border-amber-400/60 hover:text-ink'
+                      }`}
+                    >
+                      {ver.versionLabel}
+                      {ver.isActiveVersion && !ver.isArchived
+                        ? ' (Active)'
+                        : ver.isArchived
+                        ? ' (Archived)'
+                        : ''}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+
+        {!useUkpscBuiltInView ? (
+          loadingCourse && !currentCourse ? (
+            <div className="bg-panel border border-edge rounded-xl p-8 text-center text-sm text-ink-muted">
+              Loading official course syllabus...
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Dynamic Course Syllabus Header */}
+              <section className="bg-panel border border-edge rounded-xl p-5 sm:p-6 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                  <div className="space-y-2 max-w-3xl">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                      <span className="font-semibold text-amber-400">
+                        {currentMeta?.authorityName || currentExam?.authorityName || 'Uttarakhand Recruiting Authority'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={
+                          (selectedCustomVersion?.verificationStatus ??
+                            currentMeta?.verificationStatus) === 'verified'
+                            ? 'text-emerald-400 font-semibold'
+                            : 'text-amber-300 font-semibold'
+                        }
+                      >
+                        {(selectedCustomVersion?.verificationStatus ??
+                          currentMeta?.verificationStatus) === 'verified'
+                          ? 'Official Syllabus Verified'
+                          : 'Syllabus verification pending'}
+                      </span>
+                      {(selectedCustomVersion?.notificationNumber ||
+                        currentMeta?.syllabusNotificationNo) && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-ink-faint">
+                            {selectedCustomVersion?.notificationNumber ||
+                              currentMeta?.syllabusNotificationNo}
+                          </span>
+                        </>
+                      )}
+                      {selectedCustomVersion?.publishedDate && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-ink-faint">
+                            Published {selectedCustomVersion.publishedDate}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <h2 className="text-xl sm:text-2xl font-bold text-ink">
+                      {selectedCustomVersion?.versionLabel ||
+                        `${courseTitle || 'Course'} — Syllabus & Examination Scheme`}
+                    </h2>
+
+                    <p className="text-sm text-ink-muted leading-relaxed">
+                      {selectedCustomVersion?.examPatternSummary ||
+                        currentMeta?.examPatternSummary ||
+                        currentCourse?.summary}
+                    </p>
+                  </div>
+
+                  {(selectedCustomVersion?.sourceUrl || currentMeta?.syllabusSourceUrl) && (
+                    <a
+                      href={selectedCustomVersion?.sourceUrl || currentMeta?.syllabusSourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge-strong bg-field px-4 py-2 text-xs font-semibold text-ink hover:border-amber-400 whitespace-nowrap self-start"
+                    >
+                      <span>Official Commission Portal</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+
+                {currentMeta?.teachingQualificationNote && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 leading-relaxed">
+                    <strong>Teacher Eligibility Notice:</strong> {currentMeta.teachingQualificationNote}
+                  </div>
+                )}
+
+                <div className="pt-4 border-t border-edge grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div className="rounded-lg border border-edge bg-surface p-4 space-y-1.5">
+                    <div className="font-semibold text-amber-400 uppercase tracking-wider">
+                      Eligibility &amp; Age Limit
+                    </div>
+                    <p className="text-ink-muted leading-relaxed">
+                      {selectedCustomVersion?.eligibilityDetails ||
+                        currentMeta?.eligibilityDetails}
+                    </p>
+                    <p className="text-ink-faint">
+                      Age Limit: {selectedCustomVersion?.ageLimitSummary || currentMeta?.ageLimitSummary}
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-edge bg-surface p-4 space-y-1.5">
+                    <div className="font-semibold text-amber-400 uppercase tracking-wider">
+                      Selection Process
+                    </div>
+                    <p className="text-ink-muted leading-relaxed">
+                      {selectedCustomVersion?.selectionProcessSummary ||
+                        currentMeta?.selectionProcessSummary}
+                    </p>
+                    {selectedCustomVersion?.notes && (
+                      <p className="text-ink-faint pt-1">{selectedCustomVersion.notes}</p>
+                    )}
+                  </div>
+
+                  {(selectedCustomVersion?.physicalMedicalStandards ||
+                    currentMeta?.physicalMedicalStandards) && (
+                    <div className="md:col-span-2 rounded-lg border border-amber-400/40 bg-surface p-4 space-y-1.5">
+                      <div className="font-semibold text-amber-400 uppercase tracking-wider">
+                        Physical &amp; Medical Standards (Separate from Written Examination)
+                      </div>
+                      <p className="text-ink-muted leading-relaxed whitespace-pre-wrap">
+                        {selectedCustomVersion?.physicalMedicalStandards ||
+                          currentMeta?.physicalMedicalStandards}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* Dynamic Syllabus Stage/Paper/Unit/Topic Tree */}
+              {parsedDynamicStages.length === 0 ? (
+                <section className="bg-panel border border-amber-500/40 rounded-xl p-6 space-y-3">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
+                    Syllabus verification pending
+                  </div>
+                  <h3 className="text-base font-bold text-ink">
+                    Detailed topic-wise syllabus for this recruitment is awaiting official upload
+                  </h3>
+                  <p className="text-sm text-ink-muted leading-relaxed max-w-3xl">
+                    To avoid displaying inaccurate or guessed syllabus topics, detailed unit-by-unit topics are shown only after an administrator verifies and uploads the official notification PDF/syllabus JSON. Use the official portal link above to verify the latest commission advertisement, or explore linked shared Uttarakhand &amp; General Studies subjects from the Course Detail page.
+                  </p>
+                </section>
+              ) : (
+                <section className="space-y-4">
+                  <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                    <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-surface border border-edge">
+                      {parsedDynamicStages.map((stage) => {
+                        const isActive = activeDynamicStage?.id === stage.id;
+                        return (
+                          <button
+                            key={stage.id}
+                            type="button"
+                            onClick={() => setDynamicStageId(stage.id)}
+                            className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+                              isActive
+                                ? 'bg-accent text-accent-ink font-semibold shadow-sm'
+                                : 'text-ink-muted hover:text-ink hover:bg-subtle'
+                            }`}
+                          >
+                            {stage.title}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="relative flex-1 xl:max-w-sm">
+                      <Search className="w-4 h-4 text-ink-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="search"
+                        value={dynamicSearch}
+                        onChange={(e) => setDynamicSearch(e.target.value)}
+                        placeholder="Search papers, units, or topics..."
+                        className="w-full min-h-[40px] pl-9 pr-3 py-2 text-sm rounded-lg border border-edge bg-field text-ink placeholder:text-ink-faint focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                  </div>
+
+                  {activeDynamicStage && (
+                    <div className="space-y-4">
+                      {activeDynamicStage.subtitle && (
+                        <p className="text-xs sm:text-sm text-ink-muted">
+                          {activeDynamicStage.subtitle}
+                        </p>
+                      )}
+                      {activeDynamicStage.papers.map((paper) => {
+                        const q = dynamicSearch.trim().toLowerCase();
+                        const filteredUnits = paper.units
+                          .map((u) => ({
+                            ...u,
+                            topics: q
+                              ? u.topics.filter(
+                                  (t) =>
+                                    t.toLowerCase().includes(q) ||
+                                    u.title.toLowerCase().includes(q) ||
+                                    paper.name.toLowerCase().includes(q)
+                                )
+                              : u.topics,
+                          }))
+                          .filter((u) => !q || u.topics.length > 0);
+
+                        if (q && filteredUnits.length === 0) return null;
+                        const isExpanded = q ? true : expandedDynamicPapers[paper.id] !== false;
+
+                        return (
+                          <article
+                            key={paper.id}
+                            className="bg-panel border border-edge rounded-xl overflow-hidden"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedDynamicPapers((prev) => ({
+                                  ...prev,
+                                  [paper.id]: !isExpanded,
+                                }))
+                              }
+                              className="w-full text-left px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-subtle/40 transition-colors"
+                            >
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-x-2 text-xs text-amber-400 font-semibold tabular-nums">
+                                  <span>{paper.mode}</span>
+                                  <span>·</span>
+                                  <span>{paper.marks} Marks</span>
+                                  <span>·</span>
+                                  <span>{paper.duration}</span>
+                                  {paper.questionsCount !== undefined && (
+                                    <>
+                                      <span>·</span>
+                                      <span>{paper.questionsCount} Questions</span>
+                                    </>
+                                  )}
+                                  {paper.negativeMarking && (
+                                    <>
+                                      <span>·</span>
+                                      <span className="text-ink-muted">{paper.negativeMarking}</span>
+                                    </>
+                                  )}
+                                </div>
+                                <h3 className="text-base sm:text-lg font-bold text-ink">
+                                  {paper.name}
+                                </h3>
+                                {paper.qualifyingNote && (
+                                  <p className="text-xs text-ink-muted">{paper.qualifyingNote}</p>
+                                )}
+                              </div>
+                              <span className="shrink-0 text-ink-muted">
+                                {isExpanded ? (
+                                  <ChevronDown className="w-4 h-4" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4" />
+                                )}
+                              </span>
+                            </button>
+
+                            {isExpanded && (
+                              <div className="border-t border-edge px-5 py-4 space-y-4 bg-surface/35">
+                                {filteredUnits.map((unit) => (
+                                  <div
+                                    key={unit.id}
+                                    className="rounded-lg border border-edge bg-panel p-4 space-y-2"
+                                  >
+                                    <h4 className="text-sm font-semibold text-amber-400">
+                                      {unit.title}
+                                    </h4>
+                                    <ul className="space-y-1 text-xs sm:text-sm text-ink-muted list-disc pl-5 leading-relaxed">
+                                      {unit.topics.map((topicLabel, idx) => (
+                                        <li key={idx}>
+                                          {highlightText(topicLabel, dynamicSearch)}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
+          )
+        ) : (
+          <>
+            {/* Official Source & Progress Overview */}
         <section className="bg-panel border border-edge rounded-xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
             <div className="space-y-2 max-w-3xl">
@@ -965,6 +1424,8 @@ export function UkpscSyllabusPage() {
             </div>
           )}
         </section>
+          </>
+        )}
       </div>
     </AppShell>
   );

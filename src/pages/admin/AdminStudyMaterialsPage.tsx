@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Eye, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { CascadingTopicSelector } from '../../components/admin/CascadingTopicSelector';
+import { LinkedCoursesSelector } from '../../components/admin/LinkedCoursesSelector';
 import { AppShell } from '../../components/ui/AppShell';
 import { MarkdownContent } from '../../components/ui/MarkdownContent';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
@@ -49,6 +50,7 @@ export function AdminStudyMaterialsPage() {
 
   const [form, setForm] = useState({
     topicId: '',
+    linkedCourseIds: [] as string[],
     title: '',
     materialType: 'notes' as MaterialType,
     contentMarkdown: '',
@@ -133,6 +135,7 @@ export function AdminStudyMaterialsPage() {
     setEditingId(null);
     setForm((p) => ({
       topicId: preserveTopicId && p.topicId ? p.topicId : topics[0]?.id ?? '',
+      linkedCourseIds: [],
       title: '',
       materialType: 'notes',
       contentMarkdown: '',
@@ -191,6 +194,10 @@ export function AdminStudyMaterialsPage() {
     setError(null);
     setNotice(null);
 
+    const cleanedLinkedCourses = form.linkedCourseIds
+      .filter((cid) => cid !== resolvedCourseId)
+      .slice(0, 50);
+
     try {
       await upsertAdminEntity<StudyMaterial>(
         'studyMaterials',
@@ -201,6 +208,9 @@ export function AdminStudyMaterialsPage() {
           chapterId: topic.chapterId,
           subjectId: resolvedSubjectId,
           courseId: resolvedCourseId,
+          ...(isEdit || cleanedLinkedCourses.length > 0
+            ? { linkedCourseIds: cleanedLinkedCourses }
+            : {}),
           title: clampString(form.title, 200),
           materialType: form.materialType,
           contentMarkdown: clampString(form.contentMarkdown, 30000),
@@ -470,6 +480,18 @@ export function AdminStudyMaterialsPage() {
                   />
                 </div>
 
+                <LinkedCoursesSelector
+                  courses={courses}
+                  primaryCourseId={
+                    subjectMap.get(topicMap.get(form.topicId)?.subjectId || '')?.courseId ||
+                    topicMap.get(form.topicId)?.courseId
+                  }
+                  selectedIds={form.linkedCourseIds}
+                  onChange={(linkedCourseIds) => setForm((p) => ({ ...p, linkedCourseIds }))}
+                  label="Also Share Study Material with Other Courses"
+                  helperText="Assign newly uploaded study notes or references across multiple exam courses without duplicating content."
+                />
+
                 <label className="flex items-center gap-2 text-xs font-medium text-ink">
                   <input
                     type="checkbox"
@@ -582,8 +604,13 @@ export function AdminStudyMaterialsPage() {
                   <div key={m.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-xs font-mono uppercase text-accent-text">
-                        {m.materialType.replace('_', ' ')} · {m.estimatedMinutes} min ·{' '}
-                        {m.isPublished ? 'Published' : 'Draft'}
+                        {m.materialType.replace('_', ' ')} · {m.estimatedMinutes} min
+                        {(m.linkedCourseIds?.length ?? 0) > 0
+                          ? ` · +${m.linkedCourseIds!.length} linked course${
+                              m.linkedCourseIds!.length === 1 ? '' : 's'
+                            }`
+                          : ''}{' '}
+                        · {m.isPublished ? 'Published' : 'Draft'}
                       </div>
                       <div className="text-sm font-semibold text-ink">{m.title}</div>
                       <div className="mt-1 text-[11px] text-ink-faint truncate">
@@ -621,6 +648,7 @@ export function AdminStudyMaterialsPage() {
                           setEditingId(m.id);
                           setForm({
                             topicId: m.topicId,
+                            linkedCourseIds: m.linkedCourseIds ?? [],
                             title: m.title,
                             materialType: m.materialType,
                             contentMarkdown: m.contentMarkdown ?? '',

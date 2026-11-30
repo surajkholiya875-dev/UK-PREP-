@@ -1,22 +1,29 @@
 import { Timestamp } from 'firebase/firestore';
 import {
   AnnouncementCategory,
+  AuthorityType,
+  CatalogueCategory,
   CourseLanguage,
   CourseLevel,
+  CourseStatus,
   CurrentAffairsScope,
   ExamCategory,
   ExamCommission,
+  ExamMode,
   MaterialType,
+  QualificationLevel,
   QuestionDifficulty,
   QuestionFormat,
   QuestionType,
   SubjectScope,
   TestType,
+  VerificationStatus,
 } from '../types/academic';
 
 export const EXPORTABLE_COLLECTIONS = [
   'examinations',
   'courses',
+  'courseSyllabi',
   'subjects',
   'units',
   'chapters',
@@ -73,6 +80,31 @@ function asBoolean(value: unknown, fallback: boolean): boolean {
     if (lower === 'false') return false;
   }
   return fallback;
+}
+
+function asOptionalBoolean(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (lower === 'true') return true;
+    if (lower === 'false') return false;
+  }
+  return undefined;
+}
+
+function asOptionalIdList(value: unknown, maxItems = 50): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    const id = typeof item === 'string' ? item.trim() : '';
+    if (id && VALID_ID_REGEX.test(id) && !seen.has(id)) {
+      seen.add(id);
+      deduped.push(id);
+      if (deduped.length >= maxItems) break;
+    }
+  }
+  return deduped.length > 0 ? deduped : undefined;
 }
 
 export function coerceFirestoreTimestamp(value: unknown): Timestamp | undefined {
@@ -173,6 +205,20 @@ export function prepareAdminImportRecord(
           : 'Other';
       if (title.length < 2) errors.push('Examination title must be at least 2 characters.');
       if (code.length < 2) errors.push('Examination code must be at least 2 characters.');
+      const authorityName = asOptionalTrimmedString(raw.authorityName, 160);
+      const authorityCode = asOptionalTrimmedString(raw.authorityCode, 40);
+      const officialPortalUrl = asOptionalTrimmedString(raw.officialPortalUrl, 500);
+      const rawAuthType = asTrimmedString(raw.authorityType);
+      const authorityType: AuthorityType | undefined =
+        rawAuthType === 'constitutional' ||
+        rawAuthType === 'commission' ||
+        rawAuthType === 'department' ||
+        rawAuthType === 'board' ||
+        rawAuthType === 'court' ||
+        rawAuthType === 'other'
+          ? rawAuthType
+          : undefined;
+      const department = asOptionalTrimmedString(raw.department, 160);
       const description = asOptionalTrimmedString(raw.description, 2000);
       const eligibilitySummary = asOptionalTrimmedString(raw.eligibilitySummary, 1000);
       return {
@@ -184,6 +230,11 @@ export function prepareAdminImportRecord(
           title,
           code,
           category,
+          ...(authorityName !== undefined ? { authorityName } : {}),
+          ...(authorityCode !== undefined ? { authorityCode } : {}),
+          ...(officialPortalUrl !== undefined ? { officialPortalUrl } : {}),
+          ...(authorityType !== undefined ? { authorityType } : {}),
+          ...(department !== undefined ? { department } : {}),
           ...(description !== undefined ? { description } : {}),
           ...(eligibilitySummary !== undefined ? { eligibilitySummary } : {}),
           isPublished: asBoolean(raw.isPublished, false),
@@ -214,6 +265,54 @@ export function prepareAdminImportRecord(
       if (title.length < 2) errors.push('Course title must be at least 2 characters.');
       if (slug.length < 2) errors.push('Course slug must be at least 2 characters.');
       const summary = asOptionalTrimmedString(raw.summary, 2500);
+      const rawCat = asTrimmedString(raw.catalogueCategory);
+      const catalogueCategory: CatalogueCategory | undefined =
+        rawCat === 'ukpsc' ||
+        rawCat === 'uksssc' ||
+        rawCat === 'police' ||
+        rawCat === 'teaching' ||
+        rawCat === 'forest' ||
+        rawCat === 'medical' ||
+        rawCat === 'judicial' ||
+        rawCat === 'other'
+          ? rawCat
+          : undefined;
+      const authorityName = asOptionalTrimmedString(raw.authorityName, 160);
+      const department = asOptionalTrimmedString(raw.department, 160);
+      const rawQual = asTrimmedString(raw.qualificationLevel);
+      const qualificationLevel: QualificationLevel | undefined =
+        rawQual === '10th' ||
+        rawQual === '12th' ||
+        rawQual === 'Graduation' ||
+        rawQual === 'Postgraduate' ||
+        rawQual === 'Diploma / Technical'
+          ? rawQual
+          : undefined;
+      const rawMode = asTrimmedString(raw.examMode);
+      const examMode: ExamMode | undefined =
+        rawMode === 'Objective' || rawMode === 'Descriptive' || rawMode === 'Both' ? rawMode : undefined;
+      const physicalTestRequired = asOptionalBoolean(raw.physicalTestRequired);
+      const typingTestRequired = asOptionalBoolean(raw.typingTestRequired);
+      const technicalQualificationRequired = asOptionalBoolean(raw.technicalQualificationRequired);
+      const rawStatus = asTrimmedString(raw.status);
+      const status: CourseStatus | undefined =
+        rawStatus === 'active' || rawStatus === 'draft' || rawStatus === 'archived' ? rawStatus : undefined;
+      const rawVer = asTrimmedString(raw.verificationStatus);
+      const verificationStatus: VerificationStatus | undefined =
+        rawVer === 'verified' || rawVer === 'pending_verification' ? rawVer : undefined;
+      const eligibilityDetails = asOptionalTrimmedString(raw.eligibilityDetails, 4000);
+      const ageLimitSummary = asOptionalTrimmedString(raw.ageLimitSummary, 1000);
+      const selectionProcessSummary = asOptionalTrimmedString(raw.selectionProcessSummary, 3000);
+      const examPatternSummary = asOptionalTrimmedString(raw.examPatternSummary, 4000);
+      const physicalMedicalStandards = asOptionalTrimmedString(raw.physicalMedicalStandards, 4000);
+      const teachingQualificationNote = asOptionalTrimmedString(raw.teachingQualificationNote, 1500);
+      const syllabusNotificationNo = asOptionalTrimmedString(raw.syllabusNotificationNo, 160);
+      const syllabusYear = asOptionalTrimmedString(raw.syllabusYear, 20);
+      const syllabusSourceUrl = asOptionalTrimmedString(raw.syllabusSourceUrl, 1000);
+      const syllabusVerifiedAt = asOptionalTrimmedString(raw.syllabusVerifiedAt, 40);
+      const activeSyllabusVersionId = asOptionalTrimmedString(raw.activeSyllabusVersionId, 128);
+      const externalSyllabusPdfUrl = asOptionalTrimmedString(raw.externalSyllabusPdfUrl, 1000);
+
       return {
         collectionName,
         id,
@@ -226,6 +325,28 @@ export function prepareAdminImportRecord(
           ...(summary !== undefined ? { summary } : {}),
           level,
           language,
+          ...(catalogueCategory !== undefined ? { catalogueCategory } : {}),
+          ...(authorityName !== undefined ? { authorityName } : {}),
+          ...(department !== undefined ? { department } : {}),
+          ...(qualificationLevel !== undefined ? { qualificationLevel } : {}),
+          ...(examMode !== undefined ? { examMode } : {}),
+          ...(physicalTestRequired !== undefined ? { physicalTestRequired } : {}),
+          ...(typingTestRequired !== undefined ? { typingTestRequired } : {}),
+          ...(technicalQualificationRequired !== undefined ? { technicalQualificationRequired } : {}),
+          ...(status !== undefined ? { status } : {}),
+          ...(verificationStatus !== undefined ? { verificationStatus } : {}),
+          ...(eligibilityDetails !== undefined ? { eligibilityDetails } : {}),
+          ...(ageLimitSummary !== undefined ? { ageLimitSummary } : {}),
+          ...(selectionProcessSummary !== undefined ? { selectionProcessSummary } : {}),
+          ...(examPatternSummary !== undefined ? { examPatternSummary } : {}),
+          ...(physicalMedicalStandards !== undefined ? { physicalMedicalStandards } : {}),
+          ...(teachingQualificationNote !== undefined ? { teachingQualificationNote } : {}),
+          ...(syllabusNotificationNo !== undefined ? { syllabusNotificationNo } : {}),
+          ...(syllabusYear !== undefined ? { syllabusYear } : {}),
+          ...(syllabusSourceUrl !== undefined ? { syllabusSourceUrl } : {}),
+          ...(syllabusVerifiedAt !== undefined ? { syllabusVerifiedAt } : {}),
+          ...(activeSyllabusVersionId !== undefined ? { activeSyllabusVersionId } : {}),
+          ...(externalSyllabusPdfUrl !== undefined ? { externalSyllabusPdfUrl } : {}),
           isPublished: asBoolean(raw.isPublished, false),
           sortOrder: clampSortOrder(raw.sortOrder),
           createdBy,
@@ -233,8 +354,62 @@ export function prepareAdminImportRecord(
       };
     }
 
+    case 'courseSyllabi': {
+      const courseId = asTrimmedString(raw.courseId);
+      const examinationId = asTrimmedString(raw.examinationId);
+      const versionLabel = asTrimmedString(raw.versionLabel).slice(0, 120);
+      const rawVer = asTrimmedString(raw.verificationStatus);
+      const verificationStatus: VerificationStatus =
+        rawVer === 'verified' ? 'verified' : 'pending_verification';
+      if (!VALID_ID_REGEX.test(courseId)) errors.push('Invalid courseId.');
+      else if (!isKnownOrIncomingId(courseId, 'courses', ctx)) {
+        errors.push(`Parent course "${courseId}" does not exist in Firestore or this archive.`);
+      }
+      if (!VALID_ID_REGEX.test(examinationId)) errors.push('Invalid examinationId.');
+      if (versionLabel.length < 2) errors.push('Syllabus versionLabel must be at least 2 characters.');
+      const notificationNumber = asOptionalTrimmedString(raw.notificationNumber, 160);
+      const notificationYear = asOptionalTrimmedString(raw.notificationYear, 20);
+      const publishedDate = asOptionalTrimmedString(raw.publishedDate, 30);
+      const sourceUrl = asOptionalTrimmedString(raw.sourceUrl, 1000);
+      const examPatternSummary = asOptionalTrimmedString(raw.examPatternSummary, 5000);
+      const selectionProcessSummary = asOptionalTrimmedString(raw.selectionProcessSummary, 4000);
+      const physicalMedicalStandards = asOptionalTrimmedString(raw.physicalMedicalStandards, 4000);
+      const eligibilityDetails = asOptionalTrimmedString(raw.eligibilityDetails, 4000);
+      const ageLimitSummary = asOptionalTrimmedString(raw.ageLimitSummary, 1000);
+      const stagesJson = asOptionalTrimmedString(raw.stagesJson, 45000);
+      const notes = asOptionalTrimmedString(raw.notes, 4000);
+      return {
+        collectionName,
+        id,
+        errors,
+        payload: {
+          id,
+          courseId,
+          examinationId,
+          versionLabel,
+          ...(notificationNumber !== undefined ? { notificationNumber } : {}),
+          ...(notificationYear !== undefined ? { notificationYear } : {}),
+          ...(publishedDate !== undefined ? { publishedDate } : {}),
+          ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+          verificationStatus,
+          ...(examPatternSummary !== undefined ? { examPatternSummary } : {}),
+          ...(selectionProcessSummary !== undefined ? { selectionProcessSummary } : {}),
+          ...(physicalMedicalStandards !== undefined ? { physicalMedicalStandards } : {}),
+          ...(eligibilityDetails !== undefined ? { eligibilityDetails } : {}),
+          ...(ageLimitSummary !== undefined ? { ageLimitSummary } : {}),
+          ...(stagesJson !== undefined ? { stagesJson } : {}),
+          ...(notes !== undefined ? { notes } : {}),
+          isActiveVersion: asBoolean(raw.isActiveVersion, true),
+          isArchived: asBoolean(raw.isArchived, false),
+          isPublished: asBoolean(raw.isPublished, false),
+          createdBy,
+        },
+      };
+    }
+
     case 'subjects': {
       const courseId = asTrimmedString(raw.courseId) || asTrimmedString(raw.parentCourseId);
+      const linkedCourseIds = asOptionalIdList(raw.linkedCourseIds);
       const examinationId = asTrimmedString(raw.examinationId);
       const title = asTrimmedString(raw.title).slice(0, 160);
       const rawScope = asTrimmedString(raw.scope);
@@ -253,6 +428,7 @@ export function prepareAdminImportRecord(
         payload: {
           id,
           courseId,
+          ...(linkedCourseIds !== undefined ? { linkedCourseIds } : {}),
           examinationId,
           title,
           scope,
@@ -328,6 +504,7 @@ export function prepareAdminImportRecord(
       const unitId = asTrimmedString(raw.unitId);
       const subjectId = asTrimmedString(raw.subjectId);
       const courseId = asTrimmedString(raw.courseId) || asTrimmedString(raw.parentCourseId);
+      const linkedCourseIds = asOptionalIdList(raw.linkedCourseIds);
       const title = asTrimmedString(raw.title).slice(0, 180);
       if (!VALID_ID_REGEX.test(chapterId)) errors.push('Invalid chapterId.');
       else if (!isKnownOrIncomingId(chapterId, 'chapters', ctx)) {
@@ -348,6 +525,7 @@ export function prepareAdminImportRecord(
           unitId,
           subjectId,
           courseId,
+          ...(linkedCourseIds !== undefined ? { linkedCourseIds } : {}),
           title,
           ...(syllabusNotes !== undefined ? { syllabusNotes } : {}),
           sortOrder: clampSortOrder(raw.sortOrder),
@@ -362,6 +540,7 @@ export function prepareAdminImportRecord(
       const chapterId = asTrimmedString(raw.chapterId);
       const subjectId = asTrimmedString(raw.subjectId);
       const courseId = asTrimmedString(raw.courseId) || asTrimmedString(raw.parentCourseId);
+      const linkedCourseIds = asOptionalIdList(raw.linkedCourseIds);
       const title = asTrimmedString(raw.title).slice(0, 200);
       const rawType = asTrimmedString(raw.materialType);
       const materialType: MaterialType =
@@ -393,6 +572,7 @@ export function prepareAdminImportRecord(
           chapterId,
           subjectId,
           courseId,
+          ...(linkedCourseIds !== undefined ? { linkedCourseIds } : {}),
           title,
           materialType,
           ...(contentMarkdown !== undefined ? { contentMarkdown } : {}),
@@ -520,6 +700,7 @@ export function prepareAdminImportRecord(
       }
       if (title.length < 2) errors.push('Test title must be at least 2 characters.');
       const courseId = asOptionalTrimmedString(raw.courseId ?? raw.parentCourseId, 128);
+      const linkedCourseIds = asOptionalIdList(raw.linkedCourseIds);
       const subjectId = asOptionalTrimmedString(raw.subjectId, 128);
       const topicId = asOptionalTrimmedString(raw.topicId, 128);
       return {
@@ -530,6 +711,7 @@ export function prepareAdminImportRecord(
           id,
           examinationId,
           ...(courseId !== undefined ? { courseId } : {}),
+          ...(linkedCourseIds !== undefined ? { linkedCourseIds } : {}),
           ...(subjectId !== undefined ? { subjectId } : {}),
           ...(topicId !== undefined ? { topicId } : {}),
           title,
@@ -550,11 +732,23 @@ export function prepareAdminImportRecord(
       const body = asTrimmedString(raw.body).slice(0, 5000);
       const rawCat = asTrimmedString(raw.category);
       const category: AnnouncementCategory =
-        rawCat === 'exam_notice' || rawCat === 'syllabus' || rawCat === 'platform' || rawCat === 'current_affairs'
+        rawCat === 'exam_notice' ||
+        rawCat === 'syllabus' ||
+        rawCat === 'platform' ||
+        rawCat === 'current_affairs' ||
+        rawCat === 'advertisement'
           ? rawCat
           : 'exam_notice';
       const publishedAt = coerceFirestoreTimestamp(raw.publishedAt) ?? Timestamp.now();
       const examinationId = asOptionalTrimmedString(raw.examinationId, 128);
+      const courseId = asOptionalTrimmedString(raw.courseId, 128);
+      const advertisementNumber = asOptionalTrimmedString(raw.advertisementNumber, 120);
+      const notificationDate = asOptionalTrimmedString(raw.notificationDate, 30);
+      const applicationStartDate = asOptionalTrimmedString(raw.applicationStartDate, 30);
+      const applicationEndDate = asOptionalTrimmedString(raw.applicationEndDate, 30);
+      const examDate = asOptionalTrimmedString(raw.examDate, 60);
+      const sourceUrl = asOptionalTrimmedString(raw.sourceUrl, 1000);
+      const vacancyCount = asOptionalTrimmedString(raw.vacancyCount, 60);
       if (title.length < 2) errors.push('Announcement title must be at least 2 characters.');
       if (body.length < 2) errors.push('Announcement body must be at least 2 characters.');
       return {
@@ -567,6 +761,14 @@ export function prepareAdminImportRecord(
           body,
           category,
           ...(examinationId !== undefined ? { examinationId } : {}),
+          ...(courseId !== undefined ? { courseId } : {}),
+          ...(advertisementNumber !== undefined ? { advertisementNumber } : {}),
+          ...(notificationDate !== undefined ? { notificationDate } : {}),
+          ...(applicationStartDate !== undefined ? { applicationStartDate } : {}),
+          ...(applicationEndDate !== undefined ? { applicationEndDate } : {}),
+          ...(examDate !== undefined ? { examDate } : {}),
+          ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+          ...(vacancyCount !== undefined ? { vacancyCount } : {}),
           isPinned: asBoolean(raw.isPinned, false),
           isPublished: asBoolean(raw.isPublished, false),
           publishedAt,

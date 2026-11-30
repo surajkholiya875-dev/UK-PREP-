@@ -242,13 +242,39 @@ export function StudentTopicDetailPage() {
 
   useEffect(() => {
     if (!firebaseUser) return undefined;
-    const unsubscribeSubjects = subscribePublishedCollection<Subject>('subjects', (allSubjects) => {
+    const unsubSubjects = subscribePublishedCollection<Subject>('subjects', (allSubjects) => {
       setSubjects(allSubjects);
     });
+    const unsubTopics = subscribePublishedCollection<Topic>('topics', (allTopics) => {
+      if (!topicId) return;
+      const found = allTopics.find((item) => item.id === topicId) ?? null;
+      if (found) setTopic(found);
+    });
+    const unsubMaterials = subscribePublishedCollection<StudyMaterial>(
+      'studyMaterials',
+      (allMaterials) => {
+        if (!topicId) return;
+        const topicMaterials = allMaterials
+          .filter((item) => item.topicId === topicId)
+          .sort(
+            (a, b) =>
+              (MATERIAL_ORDER[a.materialType] ?? 99) - (MATERIAL_ORDER[b.materialType] ?? 99) ||
+              a.title.localeCompare(b.title)
+          );
+        setMaterials(topicMaterials);
+      }
+    );
+    const unsubTests = subscribePublishedCollection<TestPaper>('tests', (allTests) => {
+      if (!topicId) return;
+      setTopicTests(allTests.filter((item) => item.topicId === topicId));
+    });
     return () => {
-      unsubscribeSubjects();
+      unsubSubjects();
+      unsubTopics();
+      unsubMaterials();
+      unsubTests();
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, topicId]);
 
   const groupFromRoute = useMemo(
     () => (subjectId ? findSubjectGroupByParam(subjects, subjectId, courseId) : null),
@@ -536,7 +562,8 @@ export function StudentTopicDetailPage() {
   const handleMarkComplete = async () => {
     if (!firebaseUser || !topic) return;
     const effectiveSubjectId = topic.subjectId || chapter?.subjectId || resolvedSubject?.id || '';
-    const effectiveCourseId = topic.courseId || chapter?.courseId || resolvedSubject?.courseId || '';
+    const effectiveCourseId =
+      courseId || topic.courseId || chapter?.courseId || resolvedSubject?.courseId || '';
     const effectiveChapterId = topic.chapterId || chapter?.id || '';
     if (!effectiveSubjectId || !effectiveCourseId || !effectiveChapterId) {
       setError('This topic is missing required course or chapter links to record progress.');
