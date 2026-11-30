@@ -11,6 +11,7 @@ import {
   inferCourseCatalogueMetadata,
   isPrimaryUkpcsCourse,
   parseSyllabusStagesJson,
+  resolveCourseSyllabusStages,
 } from '../src/lib/govtJobsCatalogSync';
 import {
   buildCanonicalSubjectGroups,
@@ -527,6 +528,73 @@ function runTests() {
         assert.ok(!pendingIds.has(cid), `Pending course ${cid} must not be linked to ${op.id}`);
       }
     }
+    passed += 1;
+  }
+
+  // 7. Course Detail stage resolution uses active syllabus stages, verified template fallback, and hides pending_verification stages
+  {
+    const lowerSeed = SEED_GOVT_JOB_COURSES.find((c) => c.id === 'ukpsc-lower-pcs')!;
+    const lowerCourse: Course = withMeta({
+      id: lowerSeed.id,
+      examinationId: lowerSeed.examinationId,
+      title: lowerSeed.title,
+      slug: lowerSeed.slug,
+      level: lowerSeed.level,
+      language: lowerSeed.language,
+      verificationStatus: 'verified',
+      isPublished: true,
+      sortOrder: lowerSeed.sortOrder,
+      createdBy: 'admin-1',
+    });
+
+    const fallbackStages = resolveCourseSyllabusStages(lowerCourse, null, 'verified');
+    assert.ok(fallbackStages.length > 0, 'Verified non-UKPCS course falls back to official template stages');
+
+    const customStagesJson = JSON.stringify([
+      {
+        id: 'custom-stage',
+        title: 'Custom Published Stage',
+        papers: [
+          {
+            id: 'custom-p1',
+            name: 'Paper I',
+            mode: 'Objective',
+            marks: 100,
+            duration: '2 Hours',
+            units: [{ id: 'u1', title: 'Custom Unit', topics: ['Topic A'] }],
+          },
+        ],
+      },
+    ]);
+    const activeSv: CourseSyllabusVersion = withMeta({
+      id: 'syl-lower-custom',
+      courseId: lowerCourse.id,
+      examinationId: lowerCourse.examinationId,
+      versionLabel: 'Custom Official Version',
+      verificationStatus: 'verified',
+      stagesJson: customStagesJson,
+      isActiveVersion: true,
+      isArchived: false,
+      isPublished: true,
+      createdBy: 'admin-1',
+    });
+    const activeStages = resolveCourseSyllabusStages(lowerCourse, activeSv, 'verified');
+    assert.equal(activeStages.length, 1);
+    assert.equal(activeStages[0].id, 'custom-stage');
+
+    const pendingCourse: Course = withMeta({
+      id: 'uk-medical-nursing-officer',
+      examinationId: 'auth-ukmssb',
+      title: 'UKMSSB Nursing Officer',
+      slug: 'uk-medical-nursing-officer',
+      level: 'Graduation' as unknown as Course['level'],
+      language: 'Bilingual',
+      verificationStatus: 'pending_verification',
+      isPublished: true,
+      sortOrder: 30,
+      createdBy: 'admin-1',
+    });
+    assert.equal(resolveCourseSyllabusStages(pendingCourse, null, 'pending_verification').length, 0);
     passed += 1;
   }
 

@@ -204,6 +204,20 @@ export function parseSyllabusStagesJson(stagesJson?: string): SyllabusStagePaylo
   }
 }
 
+export function resolveCourseSyllabusStages(
+  course: Course,
+  activeSyllabus: CourseSyllabusVersion | null,
+  verificationStatus: VerificationStatus
+): SyllabusStagePayload[] {
+  const fromSyllabus = parseSyllabusStagesJson(activeSyllabus?.stagesJson);
+  if (fromSyllabus.length > 0) return fromSyllabus;
+  if (verificationStatus !== 'verified') return [];
+  const template =
+    TEMPLATE_BY_ID.get(course.id.toLowerCase()) ??
+    TEMPLATE_BY_SLUG.get((course.slug || '').toLowerCase());
+  return template?.syllabusVersion?.stages ?? [];
+}
+
 export interface GovtJobsCatalogSyncPreview {
   existingUkpcsCourseId: string | null;
   newAuthoritiesCount: number;
