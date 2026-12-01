@@ -7,6 +7,7 @@
 4. **Published Content Gate**: Non-admin authenticated users may only read (`get` and `list`) academic resources (`examinations`, `courses`, `subjects`, `units`, `chapters`, `topics`, `studyMaterials`, `questions`, `tests`, `announcements`, `currentAffairs`) where `isPublished == true`.
 5. **Student Ownership & Terminal State Locking**: `enrollments`, `testAttempts`, `learningProgress`, and `bookmarks` belong strictly to `userId == request.auth.uid`. Once a `TestAttempt` transitions to `status == 'submitted'`, non-admin clients cannot alter its score or status.
 6. **Temporal & Structural Integrity**: All `createdAt` and `updatedAt` timestamps must match `request.time`. All document IDs must satisfy `^[a-zA-Z0-9_\-]+$` and `<= 128` chars. All write payloads enforce `keys().hasAll(...)` and `keys().hasOnly(...)` to block shadow fields.
+7. **PYQ Authenticity & Key-Only Isolation**: Questions with `correctOptionIndex == -1` and non-empty `options` are permitted ONLY when `isDeletedQuestion == true` or `verificationStatus in ['paper_only_no_key', 'unverified']`, and must never be treated as verified answerable MCQs. Official answer-key-only documents are stored separately in `/pyqAnswerKeys/{docId}` with `verificationStatus == 'key_only_no_paper'` and are admin-managed.
 
 ## 2. The "Dirty Dozen" Attack Payloads
 1. **Privilege Escalation on Registration**: Student creates `/users/studentA` with `role: 'admin'`. -> `PERMISSION_DENIED`.

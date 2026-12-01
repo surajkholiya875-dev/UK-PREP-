@@ -363,48 +363,93 @@ async function createServer() {
   app.get('/api/student/questions', verifyBearerToken, requireVerifiedEmail, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getAdminDatabase();
-      const requestedTopicId = typeof req.query.topicId === 'string' ? req.query.topicId : '';
-      const requestedType = typeof req.query.questionType === 'string' ? req.query.questionType : '';
+      const requestedTopicId = typeof req.query.topicId === 'string' ? req.query.topicId.trim() : '';
+      const requestedType = typeof req.query.questionType === 'string' ? req.query.questionType.trim() : '';
+      const requestedYearRaw = typeof req.query.examYear === 'string' ? req.query.examYear.trim() : '';
+      const requestedStage = typeof req.query.stage === 'string' ? req.query.stage.trim() : '';
       if (requestedTopicId && !/^[a-zA-Z0-9_-]{1,128}$/.test(requestedTopicId)) {
         return res.status(400).json({ error: 'Invalid topic filter.' });
       }
       if (requestedType && !['mcq', 'pyq', 'current_affairs'].includes(requestedType)) {
         return res.status(400).json({ error: 'Invalid question type filter.' });
       }
+      let requestedYear: number | undefined;
+      if (requestedYearRaw) {
+        const parsedYear = Number(requestedYearRaw);
+        if (!Number.isInteger(parsedYear) || parsedYear < 1950 || parsedYear > 2100) {
+          return res.status(400).json({ error: 'Invalid exam year filter.' });
+        }
+        requestedYear = parsedYear;
+      }
+      if (requestedStage && !['Prelims', 'Mains', 'Screening', 'Other'].includes(requestedStage)) {
+        return res.status(400).json({ error: 'Invalid exam stage filter.' });
+      }
 
       const snapshot = requestedTopicId
         ? await db.collection('questions').where('topicId', '==', requestedTopicId).limit(1000).get()
-        : await db.collection('questions').where('isPublished', '==', true).limit(500).get();
-      const questions = snapshot.docs
+        : requestedType
+          ? await db.collection('questions').where('questionType', '==', requestedType).limit(1000).get()
+          : await db.collection('questions').where('isPublished', '==', true).limit(1000).get();
+
+      const extractQuestionNumberOrder = (qNum: unknown): number => {
+        if (typeof qNum !== 'string') return Number.MAX_SAFE_INTEGER;
+        const m = qNum.match(/\d+/);
+        return m ? Number(m[0]) : Number.MAX_SAFE_INTEGER;
+      };
+
+      const filteredQuestions = snapshot.docs
         .map((document) => ({ id: document.id, ...document.data() }))
         .filter((question: any) => {
           if (question.isPublished !== true) return false;
           if (requestedTopicId && question.topicId !== requestedTopicId) return false;
           if (requestedType && question.questionType !== requestedType) return false;
+          if (requestedYear !== undefined && question.examYear !== requestedYear) return false;
+          if (requestedStage && question.stage !== requestedStage) return false;
           if (question.questionType === 'pyq') {
             const hasVerifiedExam =
               typeof question.examName === 'string' &&
               question.examName.trim().length > 0 &&
               Number.isInteger(question.examYear);
-            if (question.isVerified === false || !hasVerifiedExam) {
+            const blockedVerification = ['paper_only_no_key', 'key_only_no_paper', 'unverified'].includes(
+              String(question.verificationStatus || '')
+            );
+            if (question.isVerified === false || !hasVerifiedExam || blockedVerification) {
               return false;
             }
           }
           return true;
-        })
-        .slice(0, 500)
+        });
+
+      if (requestedType === 'pyq') {
+        filteredQuestions.sort((a: any, b: any) => {
+          const yearDiff = (Number(b.examYear) || 0) - (Number(a.examYear) || 0);
+          if (yearDiff !== 0) return yearDiff;
+          const paperCompare = String(a.paperName || '').localeCompare(String(b.paperName || ''));
+          if (paperCompare !== 0) return paperCompare;
+          return extractQuestionNumberOrder(a.questionNumber) - extractQuestionNumberOrder(b.questionNumber);
+        });
+      }
+
+      const questions = filteredQuestions
+        .slice(0, 1000)
         .map((question: any) => ({
           id: question.id,
           topicId: question.topicId,
           chapterId: question.chapterId,
           subjectId: question.subjectId,
           examinationId: question.examinationId,
+          ...(typeof question.courseId === 'string' && question.courseId.trim()
+            ? { courseId: question.courseId.trim() }
+            : {}),
           questionType: question.questionType,
           ...(typeof question.questionFormat === 'string' && question.questionFormat.trim()
             ? { questionFormat: question.questionFormat.trim() }
             : {}),
           ...(typeof question.examCommission === 'string' && question.examCommission.trim()
             ? { examCommission: question.examCommission.trim() }
+            : {}),
+          ...(typeof question.stage === 'string' && question.stage.trim()
+            ? { stage: question.stage.trim() }
             : {}),
           stem: question.stem,
           options: Array.isArray(question.options) ? question.options : [],
@@ -415,6 +460,18 @@ async function createServer() {
           ...(Number.isInteger(question.examYear) ? { examYear: question.examYear } : {}),
           ...(typeof question.paperName === 'string' && question.paperName.trim()
             ? { paperName: question.paperName.trim() }
+            : {}),
+          ...(typeof question.paperNumber === 'string' && question.paperNumber.trim()
+            ? { paperNumber: question.paperNumber.trim() }
+            : {}),
+          ...(typeof question.language === 'string' && question.language.trim()
+            ? { language: question.language.trim() }
+            : {}),
+          ...(typeof question.recruitingAuthority === 'string' && question.recruitingAuthority.trim()
+            ? { recruitingAuthority: question.recruitingAuthority.trim() }
+            : {}),
+          ...(typeof question.recruitmentName === 'string' && question.recruitmentName.trim()
+            ? { recruitmentName: question.recruitmentName.trim() }
             : {}),
           ...(typeof question.marks === 'number' && Number.isFinite(question.marks)
             ? { marks: question.marks }
@@ -428,6 +485,21 @@ async function createServer() {
             : {}),
           ...(typeof question.sourceReference === 'string' && question.sourceReference.trim()
             ? { sourceReference: question.sourceReference.trim() }
+            : {}),
+          ...(typeof question.officialPaperUrl === 'string' && question.officialPaperUrl.trim()
+            ? { officialPaperUrl: question.officialPaperUrl.trim() }
+            : {}),
+          ...(typeof question.answerKeySource === 'string' && question.answerKeySource.trim()
+            ? { answerKeySource: question.answerKeySource.trim() }
+            : {}),
+          ...(typeof question.verificationStatus === 'string' && question.verificationStatus.trim()
+            ? { verificationStatus: question.verificationStatus.trim() }
+            : {}),
+          ...(typeof question.disputeOrDeletionNote === 'string' && question.disputeOrDeletionNote.trim()
+            ? { disputeOrDeletionNote: question.disputeOrDeletionNote.trim() }
+            : {}),
+          ...(typeof question.isDeletedQuestion === 'boolean'
+            ? { isDeletedQuestion: question.isDeletedQuestion }
             : {}),
           ...(typeof question.isVerified === 'boolean' ? { isVerified: question.isVerified } : {}),
         }));
@@ -478,6 +550,17 @@ async function createServer() {
         return res.status(404).json({ error: 'Published question not found.' });
       }
       const question = questionSnap.data()!;
+      if (
+        question.isDeletedQuestion === true ||
+        ['paper_only_no_key', 'key_only_no_paper', 'unverified'].includes(String(question.verificationStatus || ''))
+      ) {
+        return res.status(409).json({
+          error:
+            question.isDeletedQuestion === true
+              ? 'This question was officially deleted by the commission in the final answer key and is excluded from scoring.'
+              : 'Official answer key verification is pending for this question.',
+        });
+      }
       if (question.questionFormat === 'descriptive' || question.questionFormat === 'other' || !Array.isArray(question.options) || question.options.length < 2) {
         return res.status(400).json({ error: 'Descriptive or non-MCQ questions do not use option-based answer checking.' });
       }

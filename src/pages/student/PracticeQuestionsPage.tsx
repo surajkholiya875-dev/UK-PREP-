@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Bookmark as BookmarkIcon, CheckCircle2, XCircle } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Bookmark as BookmarkIcon, CheckCircle2, ShieldCheck, XCircle } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
@@ -11,7 +11,7 @@ import {
   subscribePublishedCollection,
   toggleBookmark,
 } from '../../services/firestoreService';
-import { Bookmark, QuestionType, Subject, Topic } from '../../types/academic';
+import { Bookmark, ExamStage, PyqVerificationStatus, QuestionLanguage, QuestionType, Subject, Topic } from '../../types/academic';
 
 interface PracticeQuestion {
   id: string;
@@ -20,14 +20,24 @@ interface PracticeQuestion {
   questionType: QuestionType;
   questionFormat?: 'objective' | 'descriptive' | 'other';
   examCommission?: string;
+  stage?: ExamStage;
   stem: string;
   options: string[];
   difficulty: string;
+  examName?: string;
   examYear?: number;
   paperName?: string;
+  paperNumber?: string;
+  language?: QuestionLanguage;
+  questionNumber?: string;
   marks?: number;
   wordLimit?: number;
   modelAnswer?: string;
+  sourceReference?: string;
+  answerKeySource?: string;
+  verificationStatus?: PyqVerificationStatus;
+  disputeOrDeletionNote?: string;
+  isDeletedQuestion?: boolean;
 }
 
 interface AnswerFeedback {
@@ -37,10 +47,13 @@ interface AnswerFeedback {
   explanation: string;
 }
 
+const PAGE_SIZE = 40;
+
 export function PracticeQuestionsPage() {
   const { firebaseUser } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const topicFilter = searchParams.get('topicId') || 'all';
+  const initialTypeParam = searchParams.get('questionType');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -48,7 +61,14 @@ export function PracticeQuestionsPage() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
-  const [typeFilter, setTypeFilter] = useState<'all' | QuestionType>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | QuestionType>(
+    initialTypeParam === 'mcq' || initialTypeParam === 'pyq' || initialTypeParam === 'current_affairs'
+      ? initialTypeParam
+      : 'all'
+  );
+  const [yearFilter, setYearFilter] = useState<string>('all');
+  const [paperFilter, setPaperFilter] = useState<string>('all');
+  const [visibleLimit, setVisibleLimit] = useState<number>(PAGE_SIZE);
   const [feedback, setFeedback] = useState<Record<string, AnswerFeedback>>({});
   const [revealedModelAnswers, setRevealedModelAnswers] = useState<Record<string, boolean>>({});
   const [checkingId, setCheckingId] = useState<string | null>(null);
@@ -59,9 +79,11 @@ export function PracticeQuestionsPage() {
     setError(null);
     try {
       const token = await firebaseUser.getIdToken();
-      const endpoint = topicFilter === 'all'
-        ? '/api/student/questions'
-        : `/api/student/questions?topicId=${encodeURIComponent(topicFilter)}`;
+      const params = new URLSearchParams();
+      if (topicFilter !== 'all') params.set('topicId', topicFilter);
+      if (typeFilter !== 'all') params.set('questionType', typeFilter);
+      const queryStr = params.toString();
+      const endpoint = queryStr ? `/api/student/questions?${queryStr}` : '/api/student/questions';
       const response = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -77,6 +99,7 @@ export function PracticeQuestionsPage() {
       setTopics(tpcs);
       setBookmarks(bm);
       setFeedback({});
+      setVisibleLimit(PAGE_SIZE);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load practice question bank.');
     } finally {
@@ -94,14 +117,42 @@ export function PracticeQuestionsPage() {
       unsubscribeSubjects();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [firebaseUser?.uid, topicFilter]);
+  }, [firebaseUser?.uid, topicFilter, typeFilter]);
 
-  const filtered = questions.filter((question) =>
-    typeFilter === 'all' || question.questionType === typeFilter
+  const availableYears = useMemo(() => {
+    const set = new Set<number>();
+    for (const q of questions) {
+      if (typeof q.examYear === 'number') set.add(q.examYear);
+    }
+    return Array.from(set).sort((a, b) => b - a);
+  }, [questions]);
+
+  const availablePapers = useMemo(() => {
+    const set = new Set<string>();
+    for (const q of questions) {
+      if (q.paperName) set.add(q.paperName);
+    }
+    return Array.from(set).sort();
+  }, [questions]);
+
+  const filtered = useMemo(
+    () =>
+      questions.filter((question) => {
+        if (typeFilter !== 'all' && question.questionType !== typeFilter) return false;
+        if (yearFilter !== 'all' && String(question.examYear ?? '') !== yearFilter) return false;
+        if (paperFilter !== 'all' && (question.paperName ?? '') !== paperFilter) return false;
+        return true;
+      }),
+    [questions, typeFilter, yearFilter, paperFilter]
+  );
+
+  const visibleQuestions = useMemo(
+    () => filtered.slice(0, visibleLimit),
+    [filtered, visibleLimit]
   );
 
   const handleAnswer = async (question: PracticeQuestion, optionIndex: number) => {
-    if (!firebaseUser || feedback[question.id]) return;
+    if (!firebaseUser || feedback[question.id] || question.isDeletedQuestion) return;
     setCheckingId(question.id);
     setError(null);
     try {
@@ -165,7 +216,15 @@ export function PracticeQuestionsPage() {
             <p className="mt-1 text-sm text-ink-muted">Choose a syllabus topic and practise its MCQs, previous-year questions and current-affairs questions. Answer keys are checked securely by the server.</p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(220px,0.7fr)] gap-3">
-            <select value={topicFilter} onChange={(e) => setSearchParams(e.target.value === 'all' ? {} : { topicId: e.target.value })} className="w-full rounded-lg border border-edge-strong bg-field px-3 py-2.5 text-sm text-ink outline-none focus:ring-2 focus:ring-accent">
+            <select
+              value={topicFilter}
+              onChange={(e) => {
+                setYearFilter('all');
+                setPaperFilter('all');
+                setSearchParams(e.target.value === 'all' ? {} : { topicId: e.target.value });
+              }}
+              className="w-full rounded-lg border border-edge-strong bg-field px-3 py-2.5 text-sm text-ink outline-none focus:ring-2 focus:ring-accent"
+            >
               <option value="all">All syllabus topics</option>
               {topics.map((topic) => (
                 <option key={topic.id} value={topic.id}>
@@ -180,15 +239,77 @@ export function PracticeQuestionsPage() {
                 { id: 'pyq', label: 'PYQs' },
                 { id: 'current_affairs', label: 'Current Affairs' },
               ] as const).map((tab) => (
-                <button key={tab.id} type="button" onClick={() => setTypeFilter(tab.id)} className={`rounded-full border px-3 py-2 text-xs font-semibold ${typeFilter === tab.id ? 'border-accent bg-accent text-accent-ink' : 'border-edge-strong bg-subtle text-ink-muted hover:text-ink'}`}>
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setTypeFilter(tab.id);
+                    setYearFilter('all');
+                    setPaperFilter('all');
+                  }}
+                  className={`rounded-full border px-3 py-2 text-xs font-semibold ${
+                    typeFilter === tab.id
+                      ? 'border-accent bg-accent text-accent-ink'
+                      : 'border-edge-strong bg-subtle text-ink-muted hover:text-ink'
+                  }`}
+                >
                   {tab.label}
                 </button>
               ))}
             </div>
           </div>
-          {topicFilter !== 'all' && (
-            <button type="button" onClick={() => setSearchParams({})} className="text-xs font-semibold text-accent-text hover:underline">Clear topic filter</button>
+
+          {(availableYears.length > 0 || availablePapers.length > 0) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              {availableYears.length > 0 && (
+                <select
+                  aria-label="Filter by exam year"
+                  value={yearFilter}
+                  onChange={(e) => {
+                    setYearFilter(e.target.value);
+                    setVisibleLimit(PAGE_SIZE);
+                  }}
+                  className="rounded-lg border border-edge-strong bg-field px-3 py-2 text-xs text-ink outline-none focus:ring-2 focus:ring-accent"
+                >
+                  <option value="all">All Exam Years</option>
+                  {availableYears.map((yr) => (
+                    <option key={yr} value={String(yr)}>
+                      {yr}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {availablePapers.length > 0 && (
+                <select
+                  aria-label="Filter by paper"
+                  value={paperFilter}
+                  onChange={(e) => {
+                    setPaperFilter(e.target.value);
+                    setVisibleLimit(PAGE_SIZE);
+                  }}
+                  className="rounded-lg border border-edge-strong bg-field px-3 py-2 text-xs text-ink outline-none focus:ring-2 focus:ring-accent"
+                >
+                  <option value="all">All Official Papers</option>
+                  {availablePapers.map((paper) => (
+                    <option key={paper} value={paper}>
+                      {paper}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
           )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+            <span>
+              Showing {visibleQuestions.length} of {filtered.length} question{filtered.length === 1 ? '' : 's'}
+            </span>
+            {topicFilter !== 'all' && (
+              <button type="button" onClick={() => setSearchParams({})} className="font-semibold text-accent-text hover:underline">
+                Clear topic filter
+              </button>
+            )}
+          </div>
         </section>
 
         {notice && <SuccessBanner message={notice} />}
@@ -207,7 +328,7 @@ export function PracticeQuestionsPage() {
           />
         ) : (
           <div className="space-y-4">
-            {filtered.map((question, index) => {
+            {visibleQuestions.map((question, index) => {
               const answer = feedback[question.id];
               const subject = subjects.find((item) => item.id === question.subjectId);
               const topic = topics.find((item) => item.id === question.topicId);
@@ -219,25 +340,66 @@ export function PracticeQuestionsPage() {
                 question.questionFormat === 'other' ||
                 opts.length < 2;
               const isOutlineOpen = Boolean(revealedModelAnswers[question.id]);
+              const isDeleted = question.isDeletedQuestion === true;
+              const verificationBadge =
+                question.verificationStatus === 'verified_final_key'
+                  ? 'Final Key Verified'
+                  : question.verificationStatus === 'verified_provisional_key'
+                    ? 'Provisional Key Verified'
+                    : null;
 
               return (
                 <article key={question.id} className="rounded-xl border border-edge bg-panel p-5 sm:p-6 shadow-sm space-y-4">
                   <div className="flex items-start justify-between gap-4">
-                    <div className="text-xs leading-relaxed text-ink-faint">
-                      Q{index + 1} · {subject?.title || 'Subject'} · {topic?.title || 'Topic'} · {question.questionType.toUpperCase()}
-                      {isDescriptive ? ' (Descriptive)' : ''} · {question.difficulty}
-                      {question.examCommission ? ` · ${question.examCommission.replace('_', ' ')}` : ''}
-                      {question.examYear ? ` · ${question.examYear}` : ''}
-                      {question.paperName ? ` · ${question.paperName}` : ''}
-                      {question.marks !== undefined ? ` · ${question.marks} Marks` : ''}
-                      {question.wordLimit !== undefined ? ` · ${question.wordLimit} Words` : ''}
+                    <div className="space-y-1">
+                      <div className="text-xs leading-relaxed text-ink-faint">
+                        Q{index + 1}
+                        {question.questionNumber ? ` (${question.questionNumber})` : ''} · {subject?.title || 'Subject'} ·{' '}
+                        {topic?.title || 'Topic'} · {question.questionType.toUpperCase()}
+                        {isDescriptive ? ' (Descriptive)' : ''} · {question.difficulty}
+                        {question.examCommission ? ` · ${question.examCommission.replace('_', ' ')}` : ''}
+                        {question.stage ? ` · ${question.stage}` : ''}
+                        {question.examYear ? ` · ${question.examYear}` : ''}
+                        {question.paperName ? ` · ${question.paperName}` : ''}
+                        {question.marks !== undefined ? ` · ${question.marks} Marks` : ''}
+                        {question.wordLimit !== undefined ? ` · ${question.wordLimit} Words` : ''}
+                      </div>
+                      {verificationBadge && (
+                        <div className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>{verificationBadge}</span>
+                          {question.sourceReference ? ` · ${question.sourceReference}` : ''}
+                        </div>
+                      )}
                     </div>
                     <button type="button" onClick={() => void handleBookmark(question)} aria-label="Bookmark question" className={`rounded-md border p-2 ${isSaved ? 'border-accent bg-accent/10 text-accent-text' : 'border-edge-strong text-ink-muted hover:text-ink'}`}>
                       <BookmarkIcon className="h-4 w-4" />
                     </button>
                   </div>
-                  <p className="text-sm sm:text-base font-semibold leading-relaxed text-ink">{question.stem}</p>
-                  {isDescriptive ? (
+
+                  <p className="text-sm sm:text-base font-semibold leading-relaxed text-ink whitespace-pre-line">{question.stem}</p>
+
+                  {isDeleted ? (
+                    <div className="space-y-3">
+                      <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-semibold">Officially Deleted Question</div>
+                          <div className="mt-0.5">
+                            {question.disputeOrDeletionNote || 'This question was deleted by the commission in the final answer key and is retained for archive completeness.'}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 opacity-80">
+                        {opts.map((option, optionIndex) => (
+                          <div key={optionIndex} className="rounded-lg border border-edge bg-subtle/50 px-4 py-3 text-sm text-ink-muted">
+                            <span className="mr-2 font-mono text-xs opacity-70">{String.fromCharCode(65 + optionIndex)}.</span>
+                            {option}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : isDescriptive ? (
                     <div className="space-y-3">
                       <div className="rounded-lg border border-edge bg-subtle/60 px-3.5 py-2.5 text-xs text-ink-muted">
                         Descriptive / Mains question — prepare structured answer points within the marks and word limit.
@@ -298,9 +460,22 @@ export function PracticeQuestionsPage() {
                 </article>
               );
             })}
+
+            {visibleQuestions.length < filtered.length && (
+              <div className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
+                  className="rounded-lg border border-edge-strong bg-panel px-5 py-2.5 text-xs font-semibold text-ink hover:border-accent transition-colors"
+                >
+                  Load more ({filtered.length - visibleQuestions.length} remaining)
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
     </AppShell>
   );
 }
+

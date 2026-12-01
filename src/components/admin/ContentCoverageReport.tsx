@@ -45,7 +45,12 @@ export function ContentCoverageReport({
     for (const q of questions) {
       if (!q.topicId || !q.isPublished) continue;
       if (q.questionType === 'pyq') {
-        if (q.isVerified !== false && Boolean(q.examName?.trim()) && Number.isInteger(q.examYear)) {
+        if (
+          q.isVerified !== false &&
+          Boolean(q.examName?.trim()) &&
+          Number.isInteger(q.examYear) &&
+          !['paper_only_no_key', 'key_only_no_paper', 'unverified'].includes(q.verificationStatus || '')
+        ) {
           pyqsByTopic.set(q.topicId, (pyqsByTopic.get(q.topicId) ?? 0) + 1);
         }
       } else {

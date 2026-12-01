@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Eye, FileUp, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { BulkQuestionImportPanel } from '../../components/admin/BulkQuestionImportPanel';
 import { CascadingTopicSelector } from '../../components/admin/CascadingTopicSelector';
+import { PyqArchiveSyncPanel } from '../../components/admin/PyqArchiveSyncPanel';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { ADMIN_NAV_ITEMS } from '../../config/navigation';
@@ -23,9 +24,12 @@ import {
   Course,
   ExamCommission,
   Examination,
+  ExamStage,
+  PyqVerificationStatus,
   Question,
   QuestionDifficulty,
   QuestionFormat,
+  QuestionLanguage,
   QuestionType,
   Subject,
   Topic,
@@ -66,13 +70,24 @@ export function AdminQuestionBankPage({
     questionType: QuestionType;
     questionFormat?: QuestionFormat;
     examCommission?: ExamCommission;
+    stage?: ExamStage;
     difficulty: QuestionDifficulty;
     examName?: string;
     examYear?: number;
     paperName?: string;
+    paperNumber?: string;
+    language?: QuestionLanguage;
+    recruitingAuthority?: string;
+    recruitmentName?: string;
     marks?: number;
     wordLimit?: number;
+    questionNumber?: string;
     sourceReference?: string;
+    officialPaperUrl?: string;
+    answerKeySource?: string;
+    verificationStatus?: PyqVerificationStatus;
+    disputeOrDeletionNote?: string;
+    isDeletedQuestion?: boolean;
     topicPath: string;
   } | null>(null);
   const [showPreviewAnswer, setShowPreviewAnswer] = useState(true);
@@ -86,6 +101,9 @@ export function AdminQuestionBankPage({
   const [difficultyFilter, setDifficultyFilter] = useState<'all' | QuestionDifficulty>('all');
   const [commissionFilter, setCommissionFilter] = useState<'all' | ExamCommission>('all');
   const [formatFilter, setFormatFilter] = useState<'all' | QuestionFormat>('all');
+  const [yearFilter, setYearFilter] = useState<string>('all');
+  const [verificationFilter, setVerificationFilter] = useState<'all' | PyqVerificationStatus>('all');
+  const [visibleCount, setVisibleCount] = useState<number>(50);
 
   const [form, setForm] = useState({
     examinationId: '',
@@ -93,6 +111,7 @@ export function AdminQuestionBankPage({
     questionType: defaultType,
     questionFormat: 'objective' as QuestionFormat,
     examCommission: 'UKPSC_PCS' as ExamCommission,
+    stage: 'Prelims' as ExamStage,
     stem: '',
     optA: '',
     optB: '',
@@ -105,9 +124,19 @@ export function AdminQuestionBankPage({
     examName: '',
     examYear: 2024,
     paperName: '',
+    paperNumber: '',
+    language: 'Bilingual' as QuestionLanguage,
+    recruitingAuthority: 'UKPSC',
+    recruitmentName: '',
     marks: '' as string | number,
     wordLimit: '' as string | number,
+    questionNumber: '',
     sourceReference: '',
+    officialPaperUrl: '',
+    answerKeySource: '',
+    verificationStatus: (defaultType === 'pyq' ? 'verified_final_key' : 'unverified') as PyqVerificationStatus,
+    disputeOrDeletionNote: '',
+    isDeletedQuestion: false,
     isVerified: defaultType === 'pyq',
     isPublished: true,
   });
@@ -210,6 +239,7 @@ export function AdminQuestionBankPage({
       questionType: defaultType,
       questionFormat: 'objective',
       examCommission: preserveTopic ? p.examCommission : 'UKPSC_PCS',
+      stage: 'Prelims',
       stem: '',
       optA: '',
       optB: '',
@@ -222,9 +252,19 @@ export function AdminQuestionBankPage({
       examName: '',
       examYear: 2024,
       paperName: '',
+      paperNumber: '',
+      language: 'Bilingual',
+      recruitingAuthority: 'UKPSC',
+      recruitmentName: '',
       marks: '',
       wordLimit: '',
+      questionNumber: '',
       sourceReference: '',
+      officialPaperUrl: '',
+      answerKeySource: '',
+      verificationStatus: defaultType === 'pyq' ? 'verified_final_key' : 'unverified',
+      disputeOrDeletionNote: '',
+      isDeletedQuestion: false,
       isVerified: defaultType === 'pyq',
       isPublished: true,
     }));
@@ -271,12 +311,16 @@ export function AdminQuestionBankPage({
     const options = isObjective
       ? [form.optA, form.optB, form.optC, form.optD].map((o) => o.trim()).filter(Boolean)
       : [];
+    const allowsMissingAnswerKey =
+      form.isDeletedQuestion ||
+      form.verificationStatus === 'paper_only_no_key' ||
+      form.verificationStatus === 'unverified';
     if (isObjective) {
       if (options.length < 2) {
         setError('Provide at least 2 non-empty answer options for Objective MCQs.');
         return;
       }
-      if (form.correctOptionIndex >= options.length) {
+      if (!allowsMissingAnswerKey && form.correctOptionIndex >= options.length) {
         setError('Selected Correct Option does not match a filled option.');
         return;
       }
@@ -291,13 +335,18 @@ export function AdminQuestionBankPage({
       return;
     }
 
+    const blocksPublicationByStatus =
+      form.verificationStatus === 'paper_only_no_key' ||
+      form.verificationStatus === 'key_only_no_paper' ||
+      form.verificationStatus === 'unverified';
+
     if (form.questionType === 'pyq') {
       if (!form.examName.trim() || !Number.isInteger(Number(form.examYear)) || Number(form.examYear) < 1990 || Number(form.examYear) > 2100) {
         setError('PYQs require a verified official Examination Name and valid Exam Year (1990–2100).');
         return;
       }
-      if (form.isPublished && (!form.isVerified || !form.sourceReference.trim())) {
-        setError('To publish a PYQ, verify the Source Reference (official paper/code) and check "Verified Authentic PYQ". Otherwise save as Draft.');
+      if (form.isPublished && (!form.isVerified || blocksPublicationByStatus || !form.sourceReference.trim())) {
+        setError('To publish a PYQ, ensure Source Reference is filled, Verification Status is Provisional/Final Key Verified, and "Verified against authentic published exam paper" is checked. Otherwise save as Draft.');
         return;
       }
     }
@@ -305,11 +354,20 @@ export function AdminQuestionBankPage({
     const isEdit = Boolean(editingId);
     const id = editingId ?? generateSafeId('q');
     const existingQuestion = isEdit ? questions.find((q) => q.id === editingId) : undefined;
+    const resolvedCourseId = topic.courseId || chapter?.courseId || subject?.courseId || '';
     const parsedMarks = form.marks !== '' && Number.isFinite(Number(form.marks)) ? Number(form.marks) : undefined;
     const parsedWordLimit =
       form.wordLimit !== '' && Number.isInteger(Number(form.wordLimit)) && Number(form.wordLimit) >= 1
         ? Number(form.wordLimit)
         : undefined;
+    const safeCorrectOptionIndex =
+      !isObjective || allowsMissingAnswerKey
+        ? -1
+        : Math.min(Math.max(0, form.correctOptionIndex), options.length - 1);
+    const safePublished =
+      form.questionType === 'pyq'
+        ? Boolean(form.isPublished && form.isVerified && !blocksPublicationByStatus)
+        : Boolean(form.isPublished);
 
     setSaving(true);
     setError(null);
@@ -325,29 +383,51 @@ export function AdminQuestionBankPage({
           chapterId: topic.chapterId,
           subjectId: resolvedSubjectId,
           examinationId: resolvedExaminationId,
+          ...(resolvedCourseId ? { courseId: resolvedCourseId } : {}),
           questionType: form.questionType,
           questionFormat: form.questionFormat,
           examCommission: form.examCommission,
-          stem: clampString(form.stem, 3000),
+          ...(form.questionType === 'pyq' ? { stage: form.stage } : {}),
+          stem: clampString(form.stem, 5000),
           options,
-          correctOptionIndex: isObjective ? Math.min(form.correctOptionIndex, options.length - 1) : -1,
-          explanation: clampString(form.explanation, 3000),
+          correctOptionIndex: safeCorrectOptionIndex,
+          explanation: clampString(form.explanation, 6000),
           ...(form.modelAnswer.trim() ? { modelAnswer: clampString(form.modelAnswer, 6000) } : {}),
           ...(form.paperName.trim() ? { paperName: clampString(form.paperName, 160) } : {}),
-          ...(parsedMarks !== undefined && parsedMarks >= 0 ? { marks: Math.min(parsedMarks, 250) } : {}),
+          ...(form.paperNumber.trim() ? { paperNumber: clampString(form.paperNumber, 60) } : {}),
+          ...(form.questionType === 'pyq' ? { language: form.language } : {}),
+          ...(form.recruitingAuthority.trim()
+            ? { recruitingAuthority: clampString(form.recruitingAuthority, 60) }
+            : {}),
+          ...(form.recruitmentName.trim()
+            ? { recruitmentName: clampString(form.recruitmentName, 180) }
+            : {}),
+          ...(parsedMarks !== undefined && parsedMarks >= 0 ? { marks: Math.min(parsedMarks, 500) } : {}),
           ...(parsedWordLimit !== undefined ? { wordLimit: Math.min(parsedWordLimit, 5000) } : {}),
+          ...(form.questionNumber.trim() ? { questionNumber: clampString(form.questionNumber, 40) } : {}),
           difficulty: form.difficulty,
           ...(form.questionType === 'pyq'
             ? {
                 examName: clampString(form.examName, 120),
                 examYear: Number(form.examYear),
                 ...(form.sourceReference.trim()
-                  ? { sourceReference: clampString(form.sourceReference, 300) }
+                  ? { sourceReference: clampString(form.sourceReference, 500) }
                   : {}),
-                isVerified: form.isVerified,
+                ...(form.officialPaperUrl.trim()
+                  ? { officialPaperUrl: clampString(form.officialPaperUrl, 1000) }
+                  : {}),
+                ...(form.answerKeySource.trim()
+                  ? { answerKeySource: clampString(form.answerKeySource, 300) }
+                  : {}),
+                verificationStatus: form.verificationStatus,
+                ...(form.disputeOrDeletionNote.trim()
+                  ? { disputeOrDeletionNote: clampString(form.disputeOrDeletionNote, 500) }
+                  : {}),
+                isDeletedQuestion: form.isDeletedQuestion,
+                isVerified: form.isVerified && !blocksPublicationByStatus,
               }
             : {}),
-          isPublished: form.isPublished,
+          isPublished: safePublished,
           createdBy: existingQuestion?.createdBy ?? firebaseUser.uid,
         },
         isEdit
@@ -370,8 +450,14 @@ export function AdminQuestionBankPage({
         setError('Cannot publish an Objective MCQ with fewer than 2 answer options.');
         return;
       }
-      if (q.questionType === 'pyq' && (q.isVerified === false || !q.examName?.trim() || !Number.isInteger(q.examYear))) {
-        setError('Cannot publish an unverified PYQ. Edit it to add Exam Name, Year, Source Reference, and Verification.');
+      const blockedVerification = ['paper_only_no_key', 'key_only_no_paper', 'unverified'].includes(
+        String(q.verificationStatus || '')
+      );
+      if (
+        q.questionType === 'pyq' &&
+        (q.isVerified === false || blockedVerification || !q.examName?.trim() || !Number.isInteger(q.examYear))
+      ) {
+        setError('Cannot publish an unverified PYQ or pending-key draft. Verify against an official answer key first.');
         return;
       }
     }
@@ -390,6 +476,14 @@ export function AdminQuestionBankPage({
     }
   };
 
+  const availablePyqYears = useMemo(() => {
+    const set = new Set<number>();
+    for (const q of questions) {
+      if (q.questionType === 'pyq' && typeof q.examYear === 'number') set.add(q.examYear);
+    }
+    return Array.from(set).sort((a, b) => b - a);
+  }, [questions]);
+
   const displayed = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return questions.filter((q) => {
@@ -405,11 +499,14 @@ export function AdminQuestionBankPage({
       if (difficultyFilter !== 'all' && q.difficulty !== difficultyFilter) return false;
       if (commissionFilter !== 'all' && (q.examCommission ?? 'Other') !== commissionFilter) return false;
       if (formatFilter !== 'all' && (q.questionFormat ?? 'objective') !== formatFilter) return false;
+      if (yearFilter !== 'all' && String(q.examYear ?? '') !== yearFilter) return false;
+      if (verificationFilter !== 'all' && (q.verificationStatus ?? 'unverified') !== verificationFilter) return false;
       if (
         query &&
         !q.stem.toLowerCase().includes(query) &&
         !(q.examName || '').toLowerCase().includes(query) &&
         !(q.paperName || '').toLowerCase().includes(query) &&
+        !(q.questionNumber || '').toLowerCase().includes(query) &&
         !(q.sourceReference || '').toLowerCase().includes(query) &&
         !(topicMap.get(q.topicId)?.title || '').toLowerCase().includes(query)
       ) {
@@ -426,6 +523,8 @@ export function AdminQuestionBankPage({
     difficultyFilter,
     commissionFilter,
     formatFilter,
+    yearFilter,
+    verificationFilter,
     searchQuery,
     topicMap,
   ]);
@@ -532,6 +631,19 @@ export function AdminQuestionBankPage({
           )
         ) : (
           <>
+        {defaultType === 'pyq' && firebaseUser && !loading && (
+          <PyqArchiveSyncPanel
+            adminUid={firebaseUser.uid}
+            getIdToken={() => firebaseUser.getIdToken(true)}
+            examinations={exams}
+            courses={courses}
+            subjects={subjects}
+            chapters={chapters}
+            topics={topics}
+            existingQuestions={questions}
+            onSyncComplete={loadData}
+          />
+        )}
 
         {previewQuestion && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
@@ -539,12 +651,14 @@ export function AdminQuestionBankPage({
               <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-edge">
                 <div>
                   <div className="text-[11px] font-mono uppercase text-accent-text">
-                    {previewQuestion.questionType === 'pyq' ? 'Verified PYQ' : 'Practice MCQ'} ·{' '}
+                    {previewQuestion.questionType === 'pyq' ? 'PYQ' : 'Practice MCQ'} ·{' '}
                     {FORMAT_LABELS[previewQuestion.questionFormat ?? 'objective']} ·{' '}
                     {previewQuestion.examCommission || 'UKPSC_PCS'} ·{' '}
+                    {previewQuestion.stage ? `${previewQuestion.stage} · ` : ''}
                     {previewQuestion.difficulty}
                     {previewQuestion.examName ? ` · ${previewQuestion.examName}` : ''}
                     {previewQuestion.examYear ? ` (${previewQuestion.examYear})` : ''}
+                    {previewQuestion.questionNumber ? ` · ${previewQuestion.questionNumber}` : ''}
                     {previewQuestion.marks !== undefined ? ` · ${previewQuestion.marks} Marks` : ''}
                     {previewQuestion.wordLimit !== undefined ? ` · ${previewQuestion.wordLimit} Words` : ''}
                   </div>
@@ -560,12 +674,18 @@ export function AdminQuestionBankPage({
                 </button>
               </div>
               <div className="p-6 overflow-y-auto space-y-4">
-                <p className="text-sm sm:text-base font-semibold text-ink leading-7">
+                {previewQuestion.isDeletedQuestion && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+                    Deleted Question: {previewQuestion.disputeOrDeletionNote || 'Deleted in official final key.'}
+                  </div>
+                )}
+                <p className="text-sm sm:text-base font-semibold text-ink leading-7 whitespace-pre-line">
                   {previewQuestion.stem}
                 </p>
                 {previewQuestion.sourceReference && (
                   <div className="text-xs text-ink-muted">
                     Source Reference: <span className="font-medium text-ink">{previewQuestion.sourceReference}</span>
+                    {previewQuestion.answerKeySource ? ` · Key: ${previewQuestion.answerKeySource}` : ''}
                   </div>
                 )}
                 {(previewQuestion.questionFormat ?? 'objective') === 'objective' && previewQuestion.options.length > 0 && (
@@ -785,6 +905,95 @@ export function AdminQuestionBankPage({
                         />
                       </div>
                     </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label htmlFor="q-stage" className="block text-[11px] font-medium text-ink-muted mb-1">
+                          Stage
+                        </label>
+                        <select
+                          id="q-stage"
+                          value={form.stage}
+                          onChange={(e) => setForm((p) => ({ ...p, stage: e.target.value as ExamStage }))}
+                          className="w-full px-2 py-1.5 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                        >
+                          <option value="Prelims">Prelims</option>
+                          <option value="Mains">Mains</option>
+                          <option value="Screening">Screening</option>
+                          <option value="Other">Other</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="q-paper-num" className="block text-[11px] font-medium text-ink-muted mb-1">
+                          Paper Number
+                        </label>
+                        <input
+                          id="q-paper-num"
+                          type="text"
+                          maxLength={60}
+                          placeholder="e.g., Paper I"
+                          value={form.paperNumber}
+                          onChange={(e) => setForm((p) => ({ ...p, paperNumber: e.target.value }))}
+                          className="w-full px-2 py-1.5 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="q-num" className="block text-[11px] font-medium text-ink-muted mb-1">
+                          Question No.
+                        </label>
+                        <input
+                          id="q-num"
+                          type="text"
+                          maxLength={40}
+                          placeholder="e.g., Q.42"
+                          value={form.questionNumber}
+                          onChange={(e) => setForm((p) => ({ ...p, questionNumber: e.target.value }))}
+                          className="w-full px-2 py-1.5 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="q-ver-status" className="block text-[11px] font-medium text-ink-muted mb-1">
+                          Verification Status
+                        </label>
+                        <select
+                          id="q-ver-status"
+                          value={form.verificationStatus}
+                          onChange={(e) => {
+                            const nextStatus = e.target.value as PyqVerificationStatus;
+                            const blocked = ['paper_only_no_key', 'key_only_no_paper', 'unverified'].includes(nextStatus);
+                            setForm((p) => ({
+                              ...p,
+                              verificationStatus: nextStatus,
+                              isVerified: !blocked,
+                              isPublished: blocked ? false : p.isPublished,
+                            }));
+                          }}
+                          className="w-full px-2 py-1.5 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                        >
+                          <option value="verified_final_key">Verified (Final Key)</option>
+                          <option value="verified_provisional_key">Verified (Provisional Key)</option>
+                          <option value="paper_only_no_key">Paper Only (No Key · Draft)</option>
+                          <option value="key_only_no_paper">Key Only (No Paper · Draft)</option>
+                          <option value="unverified">Unverified (Draft)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="q-lang" className="block text-[11px] font-medium text-ink-muted mb-1">
+                          Language
+                        </label>
+                        <select
+                          id="q-lang"
+                          value={form.language}
+                          onChange={(e) => setForm((p) => ({ ...p, language: e.target.value as QuestionLanguage }))}
+                          className="w-full px-2 py-1.5 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                        >
+                          <option value="Bilingual">Bilingual</option>
+                          <option value="English">English</option>
+                          <option value="Hindi">Hindi</option>
+                        </select>
+                      </div>
+                    </div>
                     <div>
                       <label htmlFor="q-source-ref" className="block text-[11px] font-medium text-ink-muted mb-1">
                         Source Paper / Question Reference
@@ -792,22 +1001,63 @@ export function AdminQuestionBankPage({
                       <input
                         id="q-source-ref"
                         type="text"
-                        maxLength={300}
+                        maxLength={500}
                         placeholder="e.g., UKPSC Official Paper Booklet Series A, Q.42 (2024)"
                         value={form.sourceReference}
                         onChange={(e) => setForm((p) => ({ ...p, sourceReference: e.target.value }))}
                         className="w-full px-2.5 py-2 text-xs rounded-lg border border-edge-strong bg-field text-ink"
                       />
                     </div>
-                    <label className="flex items-center gap-2 text-xs font-medium text-ink">
+                    <div>
+                      <label htmlFor="q-key-source" className="block text-[11px] font-medium text-ink-muted mb-1">
+                        Answer Key Source
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={form.isVerified}
-                        onChange={(e) => setForm((p) => ({ ...p, isVerified: e.target.checked }))}
-                        className="accent-accent"
+                        id="q-key-source"
+                        type="text"
+                        maxLength={300}
+                        placeholder="e.g., UKPSC Official Final Answer Key (Series C)"
+                        value={form.answerKeySource}
+                        onChange={(e) => setForm((p) => ({ ...p, answerKeySource: e.target.value }))}
+                        className="w-full px-2.5 py-2 text-xs rounded-lg border border-edge-strong bg-field text-ink"
                       />
-                      <span>Verified against authentic published exam paper</span>
-                    </label>
+                    </div>
+                    <div className="flex flex-col gap-1.5 pt-0.5">
+                      <label className="flex items-center gap-2 text-xs font-medium text-ink">
+                        <input
+                          type="checkbox"
+                          checked={form.isVerified}
+                          onChange={(e) => setForm((p) => ({ ...p, isVerified: e.target.checked }))}
+                          className="accent-accent"
+                        />
+                        <span>Verified against authentic published exam paper</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-xs font-medium text-ink">
+                        <input
+                          type="checkbox"
+                          checked={form.isDeletedQuestion}
+                          onChange={(e) => setForm((p) => ({ ...p, isDeletedQuestion: e.target.checked }))}
+                          className="accent-accent"
+                        />
+                        <span>Deleted in official final answer key (no scored option)</span>
+                      </label>
+                    </div>
+                    {form.isDeletedQuestion && (
+                      <div>
+                        <label htmlFor="q-deletion-note" className="block text-[11px] font-medium text-ink-muted mb-1">
+                          Deletion / Dispute Note
+                        </label>
+                        <input
+                          id="q-deletion-note"
+                          type="text"
+                          maxLength={500}
+                          placeholder="e.g., Deleted by UKPSC in Official Final Answer Key"
+                          value={form.disputeOrDeletionNote}
+                          onChange={(e) => setForm((p) => ({ ...p, disputeOrDeletionNote: e.target.value }))}
+                          className="w-full px-2.5 py-2 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -833,13 +1083,20 @@ export function AdminQuestionBankPage({
                           questionType: form.questionType,
                           questionFormat: form.questionFormat,
                           examCommission: form.examCommission,
+                          stage: form.questionType === 'pyq' ? form.stage : undefined,
                           difficulty: form.difficulty,
                           examName: form.questionType === 'pyq' ? form.examName : undefined,
                           examYear: form.questionType === 'pyq' ? form.examYear : undefined,
                           paperName: form.paperName || undefined,
+                          paperNumber: form.paperNumber || undefined,
+                          questionNumber: form.questionNumber || undefined,
                           marks: form.marks !== '' ? Number(form.marks) : undefined,
                           wordLimit: form.wordLimit !== '' ? Number(form.wordLimit) : undefined,
                           sourceReference: form.questionType === 'pyq' ? form.sourceReference : undefined,
+                          answerKeySource: form.questionType === 'pyq' ? form.answerKeySource : undefined,
+                          verificationStatus: form.questionType === 'pyq' ? form.verificationStatus : undefined,
+                          disputeOrDeletionNote: form.questionType === 'pyq' ? form.disputeOrDeletionNote : undefined,
+                          isDeletedQuestion: form.questionType === 'pyq' ? form.isDeletedQuestion : undefined,
                           topicPath: getTopicPath(form.topicId),
                         });
                       }}
@@ -1077,6 +1334,41 @@ export function AdminQuestionBankPage({
                   <option value="standard">Standard</option>
                   <option value="advanced">Advanced</option>
                 </select>
+                {defaultType === 'pyq' && (
+                  <>
+                    <select
+                      aria-label="Filter by exam year"
+                      value={yearFilter}
+                      onChange={(e) => {
+                        setYearFilter(e.target.value);
+                        setVisibleCount(50);
+                      }}
+                      className="px-2.5 py-1.5 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                    >
+                      <option value="all">All Exam Years</option>
+                      {availablePyqYears.map((yr) => (
+                        <option key={yr} value={String(yr)}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filter by verification status"
+                      value={verificationFilter}
+                      onChange={(e) => {
+                        setVerificationFilter(e.target.value as 'all' | PyqVerificationStatus);
+                        setVisibleCount(50);
+                      }}
+                      className="px-2.5 py-1.5 text-xs rounded-lg border border-edge-strong bg-field text-ink"
+                    >
+                      <option value="all">All Verification States</option>
+                      <option value="verified_final_key">Final Key Verified</option>
+                      <option value="verified_provisional_key">Provisional Key Verified</option>
+                      <option value="paper_only_no_key">Paper Only (No Key)</option>
+                      <option value="unverified">Unverified</option>
+                    </select>
+                  </>
+                )}
               </div>
             </div>
 
@@ -1087,26 +1379,41 @@ export function AdminQuestionBankPage({
                 title={defaultType === 'pyq' ? 'No verified PYQs added yet' : 'No matching MCQs found'}
                 description={
                   defaultType === 'pyq'
-                    ? 'Add authentic previous-year questions verified against official exam papers and years.'
+                    ? 'Use the Phase 1 Official PYQ Archive Sync panel above or add authentic previous-year questions manually.'
                     : 'Add practice MCQs linked to syllabus topics or adjust your filters.'
                 }
               />
             ) : (
               <div className="bg-panel border border-edge rounded-xl shadow-sm divide-y divide-edge">
-                {displayed.map((q) => (
+                {displayed.slice(0, visibleCount).map((q) => (
                   <div key={q.id} className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-xs font-mono text-accent-text">
                         {q.questionType.toUpperCase()} · {FORMAT_LABELS[q.questionFormat ?? 'objective']} ·{' '}
-                        {q.examCommission || 'UKPSC_PCS'} · {q.difficulty}
+                        {q.examCommission || 'UKPSC_PCS'}
+                        {q.stage ? ` · ${q.stage}` : ''} · {q.difficulty}
                         {q.examName ? ` · ${q.examName}` : ''}
                         {q.examYear ? ` (${q.examYear})` : ''}
+                        {q.questionNumber ? ` · ${q.questionNumber}` : ''}
                         {q.marks !== undefined ? ` · ${q.marks}m` : ''}
                         {q.wordLimit !== undefined ? ` · ${q.wordLimit}w` : ''}
-                        {q.questionType === 'pyq' ? ` · ${q.isVerified === false ? 'Unverified' : 'Verified'}` : ''} ·{' '}
+                        {q.questionType === 'pyq'
+                          ? ` · ${
+                              q.verificationStatus === 'verified_final_key'
+                                ? 'Final Key'
+                                : q.verificationStatus === 'verified_provisional_key'
+                                  ? 'Provisional Key'
+                                  : q.verificationStatus === 'paper_only_no_key'
+                                    ? 'Paper Only (No Key)'
+                                    : q.isVerified === false
+                                      ? 'Unverified'
+                                      : 'Verified'
+                            }`
+                          : ''}{' '}
+                        {q.isDeletedQuestion ? '· DELETED IN KEY ' : ''}·{' '}
                         {q.isPublished ? 'Published' : 'Draft'}
                       </div>
-                      <div className="mt-1 text-sm font-medium text-ink">{q.stem}</div>
+                      <div className="mt-1 text-sm font-medium text-ink line-clamp-3 whitespace-pre-line">{q.stem}</div>
                       {q.sourceReference && (
                         <div className="mt-1 text-[11px] text-ink-muted">
                           Source: {q.sourceReference}
@@ -1131,13 +1438,20 @@ export function AdminQuestionBankPage({
                             questionType: q.questionType,
                             questionFormat: q.questionFormat ?? 'objective',
                             examCommission: q.examCommission,
+                            stage: q.stage,
                             difficulty: q.difficulty,
                             examName: q.examName,
                             examYear: q.examYear,
                             paperName: q.paperName,
+                            paperNumber: q.paperNumber,
+                            questionNumber: q.questionNumber,
                             marks: q.marks,
                             wordLimit: q.wordLimit,
                             sourceReference: q.sourceReference,
+                            answerKeySource: q.answerKeySource,
+                            verificationStatus: q.verificationStatus,
+                            disputeOrDeletionNote: q.disputeOrDeletionNote,
+                            isDeletedQuestion: q.isDeletedQuestion,
                             topicPath: getTopicPath(q.topicId),
                           });
                         }}
@@ -1163,6 +1477,7 @@ export function AdminQuestionBankPage({
                             questionType: q.questionType,
                             questionFormat: q.questionFormat ?? 'objective',
                             examCommission: q.examCommission ?? 'UKPSC_PCS',
+                            stage: q.stage ?? 'Prelims',
                             stem: q.stem,
                             optA: q.options[0] ?? '',
                             optB: q.options[1] ?? '',
@@ -1175,9 +1490,19 @@ export function AdminQuestionBankPage({
                             examName: q.examName ?? '',
                             examYear: q.examYear ?? 2024,
                             paperName: q.paperName ?? '',
+                            paperNumber: q.paperNumber ?? '',
+                            language: q.language ?? 'Bilingual',
+                            recruitingAuthority: q.recruitingAuthority ?? 'UKPSC',
+                            recruitmentName: q.recruitmentName ?? '',
                             marks: q.marks ?? '',
                             wordLimit: q.wordLimit ?? '',
+                            questionNumber: q.questionNumber ?? '',
                             sourceReference: q.sourceReference ?? '',
+                            officialPaperUrl: q.officialPaperUrl ?? '',
+                            answerKeySource: q.answerKeySource ?? '',
+                            verificationStatus: q.verificationStatus ?? (q.isVerified === false ? 'unverified' : 'verified_final_key'),
+                            disputeOrDeletionNote: q.disputeOrDeletionNote ?? '',
+                            isDeletedQuestion: Boolean(q.isDeletedQuestion),
                             isVerified: q.isVerified !== false,
                             isPublished: q.isPublished,
                           });
@@ -1238,6 +1563,17 @@ export function AdminQuestionBankPage({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+            {displayed.length > visibleCount && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + 50)}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg border border-edge-strong bg-panel text-ink hover:border-accent transition-colors"
+                >
+                  Load more ({displayed.length - visibleCount} remaining)
+                </button>
               </div>
             )}
           </div>

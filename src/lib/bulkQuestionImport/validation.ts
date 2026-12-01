@@ -239,6 +239,7 @@ export function buildBulkQuestionWriteOperations(params: {
       chapterId: topic.chapterId,
       subjectId: resolvedSubjectId,
       examinationId: resolvedExamId,
+      ...(course?.id ? { courseId: course.id } : {}),
       questionType: c.questionType,
       questionFormat: c.questionFormat,
       examCommission: c.examCommission,

@@ -311,16 +311,18 @@ service cloud.firestore {
 
     function isValidQuestion(data, questionId) {
       return data.keys().hasAll(['id', 'topicId', 'chapterId', 'subjectId', 'examinationId', 'questionType', 'stem', 'options', 'correctOptionIndex', 'difficulty', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'topicId', 'chapterId', 'subjectId', 'examinationId', 'questionType', 'questionFormat', 'examCommission', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'isVerified', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'topicId', 'chapterId', 'subjectId', 'examinationId', 'courseId', 'questionType', 'questionFormat', 'examCommission', 'stage', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'paperNumber', 'language', 'recruitingAuthority', 'recruitmentName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'officialPaperUrl', 'answerKeySource', 'verificationStatus', 'disputeOrDeletionNote', 'isDeletedQuestion', 'isVerified', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == questionId
         && isValidId(data.id)
         && isValidId(data.topicId)
         && isValidId(data.chapterId)
         && isValidId(data.subjectId)
         && isValidId(data.examinationId)
+        && (!('courseId' in data) || isValidString(data.courseId, 0, 128))
         && data.questionType in ['mcq', 'pyq', 'current_affairs']
         && (!('questionFormat' in data) || data.questionFormat in ['objective', 'descriptive', 'other'])
         && (!('examCommission' in data) || data.examCommission in ['UKPSC_PCS', 'UKSSSC', 'UPSC', 'Other'])
+        && (!('stage' in data) || data.stage in ['Prelims', 'Mains', 'Screening', 'Other'])
         && isValidString(data.stem, 5, 5000)
         && data.options is list
         && (
@@ -335,6 +337,16 @@ service cloud.firestore {
             && data.options[0] is string
             && data.options[1] is string
             && isValidNumber(data.correctOptionIndex, 0, 4)
+          ) || (
+            data.options.size() >= 2
+            && data.options.size() <= 5
+            && data.options[0] is string
+            && data.options[1] is string
+            && data.correctOptionIndex == -1
+            && (
+              ('isDeletedQuestion' in data && data.isDeletedQuestion == true)
+              || ('verificationStatus' in data && data.verificationStatus in ['paper_only_no_key', 'unverified'])
+            )
           )
         )
         && (!('explanation' in data) || isValidString(data.explanation, 0, 6000))
@@ -342,12 +354,45 @@ service cloud.firestore {
         && (!('examName' in data) || isValidString(data.examName, 0, 120))
         && (!('examYear' in data) || isValidNumber(data.examYear, 1950, 2100))
         && (!('paperName' in data) || isValidString(data.paperName, 0, 160))
+        && (!('paperNumber' in data) || isValidString(data.paperNumber, 0, 60))
+        && (!('language' in data) || data.language in ['English', 'Hindi', 'Bilingual'])
+        && (!('recruitingAuthority' in data) || isValidString(data.recruitingAuthority, 0, 60))
+        && (!('recruitmentName' in data) || isValidString(data.recruitmentName, 0, 180))
         && (!('marks' in data) || isValidNumber(data.marks, 0, 500))
         && (!('wordLimit' in data) || isValidNumber(data.wordLimit, 1, 5000))
         && (!('questionNumber' in data) || isValidString(data.questionNumber, 0, 40))
         && (!('modelAnswer' in data) || isValidString(data.modelAnswer, 0, 6000))
         && (!('sourceReference' in data) || isValidString(data.sourceReference, 0, 500))
+        && (!('officialPaperUrl' in data) || isValidString(data.officialPaperUrl, 0, 1000))
+        && (!('answerKeySource' in data) || isValidString(data.answerKeySource, 0, 300))
+        && (!('verificationStatus' in data) || data.verificationStatus in ['verified_final_key', 'verified_provisional_key', 'paper_only_no_key', 'key_only_no_paper', 'unverified'])
+        && (!('disputeOrDeletionNote' in data) || isValidString(data.disputeOrDeletionNote, 0, 500))
+        && (!('isDeletedQuestion' in data) || data.isDeletedQuestion is bool)
         && (!('isVerified' in data) || data.isVerified is bool)
+        && !(data.isPublished == true && 'verificationStatus' in data && data.verificationStatus in ['paper_only_no_key', 'key_only_no_paper', 'unverified'])
+        && data.isPublished is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPyqAnswerKeyDoc(data, docId) {
+      return data.keys().hasAll(['id', 'examinationId', 'recruitingAuthority', 'recruitmentName', 'examName', 'examYear', 'answerKeySource', 'verificationStatus', 'notes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'examinationId', 'courseId', 'recruitingAuthority', 'recruitmentName', 'examName', 'examYear', 'paperName', 'stage', 'officialPaperUrl', 'answerKeySource', 'verificationStatus', 'notes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == docId
+        && isValidId(data.id)
+        && isValidId(data.examinationId)
+        && (!('courseId' in data) || isValidString(data.courseId, 0, 128))
+        && isValidString(data.recruitingAuthority, 2, 60)
+        && isValidString(data.recruitmentName, 2, 180)
+        && isValidString(data.examName, 2, 160)
+        && isValidNumber(data.examYear, 1950, 2100)
+        && (!('paperName' in data) || isValidString(data.paperName, 0, 160))
+        && (!('stage' in data) || data.stage in ['Prelims', 'Mains', 'Screening', 'Other'])
+        && (!('officialPaperUrl' in data) || isValidString(data.officialPaperUrl, 0, 1000))
+        && isValidString(data.answerKeySource, 2, 300)
+        && data.verificationStatus == 'key_only_no_paper'
+        && isValidString(data.notes, 2, 2000)
         && data.isPublished is bool
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
@@ -834,13 +879,39 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            hasCleanCreatedMeta(existing(), questionId, ['id', 'topicId', 'chapterId', 'subjectId', 'examinationId', 'questionType', 'questionFormat', 'examCommission', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'isVerified', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            hasCleanCreatedMeta(existing(), questionId, ['id', 'topicId', 'chapterId', 'subjectId', 'examinationId', 'courseId', 'questionType', 'questionFormat', 'examCommission', 'stage', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'paperNumber', 'language', 'recruitingAuthority', 'recruitmentName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'officialPaperUrl', 'answerKeySource', 'verificationStatus', 'disputeOrDeletionNote', 'isDeletedQuestion', 'isVerified', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
             && incoming().createdBy == existing().createdBy
             && incoming().createdAt == existing().createdAt
-            && incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'chapterId', 'subjectId', 'examinationId', 'questionType', 'questionFormat', 'examCommission', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'isVerified', 'isPublished', 'updatedAt'])
-          ) || canAdminRepairLegacyDoc(questionId, ['id', 'topicId', 'chapterId', 'subjectId', 'examinationId', 'questionType', 'questionFormat', 'examCommission', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'isVerified', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'chapterId', 'subjectId', 'examinationId', 'courseId', 'questionType', 'questionFormat', 'examCommission', 'stage', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'paperNumber', 'language', 'recruitingAuthority', 'recruitmentName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'officialPaperUrl', 'answerKeySource', 'verificationStatus', 'disputeOrDeletionNote', 'isDeletedQuestion', 'isVerified', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(questionId, ['id', 'topicId', 'chapterId', 'subjectId', 'examinationId', 'courseId', 'questionType', 'questionFormat', 'examCommission', 'stage', 'stem', 'options', 'correctOptionIndex', 'explanation', 'difficulty', 'examName', 'examYear', 'paperName', 'paperNumber', 'language', 'recruitingAuthority', 'recruitmentName', 'marks', 'wordLimit', 'questionNumber', 'modelAnswer', 'sourceReference', 'officialPaperUrl', 'answerKeySource', 'verificationStatus', 'disputeOrDeletionNote', 'isDeletedQuestion', 'isVerified', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
         );
       allow delete: if isValidId(questionId) && isAdmin();
+    }
+
+    // Key-Only Official PYQ Answer Key Documents (where question paper is unavailable)
+    match /pyqAnswerKeys/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isSignedIn() && existing().isPublished == true));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.isPublished == true);
+      allow create: if isValidId(docId)
+        && isAdmin()
+        && isValidPyqAnswerKeyDoc(incoming(), docId)
+        && exists(/databases/$(database)/documents/examinations/$(incoming().examinationId))
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && isAdmin()
+        && isValidPyqAnswerKeyDoc(incoming(), docId)
+        && incoming().updatedAt == request.time
+        && (
+          (
+            hasCleanCreatedMeta(existing(), docId, ['id', 'examinationId', 'courseId', 'recruitingAuthority', 'recruitmentName', 'examName', 'examYear', 'paperName', 'stage', 'officialPaperUrl', 'answerKeySource', 'verificationStatus', 'notes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['examinationId', 'courseId', 'recruitingAuthority', 'recruitmentName', 'examName', 'examYear', 'paperName', 'stage', 'officialPaperUrl', 'answerKeySource', 'verificationStatus', 'notes', 'isPublished', 'updatedAt'])
+          ) || canAdminRepairLegacyDoc(docId, ['id', 'examinationId', 'courseId', 'recruitingAuthority', 'recruitmentName', 'examName', 'examYear', 'paperName', 'stage', 'officialPaperUrl', 'answerKeySource', 'verificationStatus', 'notes', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'])
+        );
+      allow delete: if isValidId(docId) && isAdmin();
     }
 
     // Academic Hierarchy: Tests & Mock Examinations

@@ -10,10 +10,13 @@ import {
   ExamCategory,
   ExamCommission,
   ExamMode,
+  ExamStage,
   MaterialType,
+  PyqVerificationStatus,
   QualificationLevel,
   QuestionDifficulty,
   QuestionFormat,
+  QuestionLanguage,
   QuestionType,
   SubjectScope,
   TestType,
@@ -30,6 +33,7 @@ export const EXPORTABLE_COLLECTIONS = [
   'topics',
   'studyMaterials',
   'questions',
+  'pyqAnswerKeys',
   'tests',
   'announcements',
   'currentAffairs',
@@ -158,6 +162,37 @@ function normalizeQuestionFormat(value: unknown, options: string[], correctIdx: 
   if (key === 'descriptive' || key === 'mains' || key === 'subjective') return 'descriptive';
   if (key === 'other') return 'other';
   if (options.length === 0 && correctIdx === -1) return 'descriptive';
+  return undefined;
+}
+
+function normalizeExamStage(value: unknown): ExamStage | undefined {
+  const key = asTrimmedString(value).toLowerCase();
+  if (key === 'prelims' || key === 'preliminary') return 'Prelims';
+  if (key === 'mains' || key === 'main') return 'Mains';
+  if (key === 'screening') return 'Screening';
+  if (key === 'other') return 'Other';
+  return undefined;
+}
+
+function normalizeQuestionLanguage(value: unknown): QuestionLanguage | undefined {
+  const key = asTrimmedString(value).toLowerCase();
+  if (key === 'english') return 'English';
+  if (key === 'hindi') return 'Hindi';
+  if (key === 'bilingual') return 'Bilingual';
+  return undefined;
+}
+
+function normalizePyqVerificationStatus(value: unknown): PyqVerificationStatus | undefined {
+  const key = asTrimmedString(value);
+  if (
+    key === 'verified_final_key' ||
+    key === 'verified_provisional_key' ||
+    key === 'paper_only_no_key' ||
+    key === 'key_only_no_paper' ||
+    key === 'unverified'
+  ) {
+    return key;
+  }
   return undefined;
 }
 
@@ -589,6 +624,7 @@ export function prepareAdminImportRecord(
       const chapterId = asTrimmedString(raw.chapterId);
       const subjectId = asTrimmedString(raw.subjectId);
       const examinationId = asTrimmedString(raw.examinationId);
+      const courseId = asOptionalTrimmedString(raw.courseId ?? raw.parentCourseId, 128);
       const stem = asTrimmedString(raw.stem ?? raw.question).slice(0, 5000);
       const rawOptions = Array.isArray(raw.options)
         ? raw.options.map((o) => (typeof o === 'string' ? o.trim() : String(o ?? '').trim())).filter(Boolean).slice(0, 5)
@@ -597,6 +633,12 @@ export function prepareAdminImportRecord(
       const inferredCorrectIdx = rawCorrectIdx !== undefined ? Math.trunc(rawCorrectIdx) : rawOptions.length > 0 ? 0 : -1;
       const questionFormat = normalizeQuestionFormat(raw.questionFormat, rawOptions, inferredCorrectIdx);
       const isNonObjective = questionFormat === 'descriptive' || questionFormat === 'other';
+      const verificationStatus = normalizePyqVerificationStatus(raw.verificationStatus);
+      const isDeletedQuestion = asOptionalBoolean(raw.isDeletedQuestion);
+      const allowsMissingKey =
+        isDeletedQuestion === true ||
+        verificationStatus === 'paper_only_no_key' ||
+        verificationStatus === 'unverified';
       const options = isNonObjective ? [] : rawOptions;
       const correctOptionIndex = isNonObjective ? -1 : inferredCorrectIdx;
 
@@ -607,18 +649,25 @@ export function prepareAdminImportRecord(
       if (!VALID_ID_REGEX.test(chapterId)) errors.push('Missing or invalid chapterId.');
       if (!VALID_ID_REGEX.test(subjectId)) errors.push('Missing or invalid subjectId.');
       if (!VALID_ID_REGEX.test(examinationId)) errors.push('Missing or invalid examinationId.');
+      if (courseId !== undefined && !VALID_ID_REGEX.test(courseId)) errors.push('Invalid courseId.');
       if (stem.length < 5) errors.push('Question stem must be at least 5 characters.');
       if (!isNonObjective) {
         if (options.length < 2 || options.length > 5) {
           errors.push('Objective question requires 2 to 5 options.');
         }
-        if (!Number.isInteger(correctOptionIndex) || correctOptionIndex < 0 || correctOptionIndex >= options.length) {
+        const validNegativeKey = allowsMissingKey && correctOptionIndex === -1;
+        if (
+          !validNegativeKey &&
+          (!Number.isInteger(correctOptionIndex) || correctOptionIndex < 0 || correctOptionIndex >= options.length)
+        ) {
           errors.push(`Invalid correctOptionIndex (${String(raw.correctOptionIndex ?? '')}) for ${options.length} options.`);
         }
       }
 
       const questionType = normalizeQuestionType(raw.questionType, raw);
       const examCommission = normalizeExamCommission(raw.examCommission);
+      const stage = normalizeExamStage(raw.stage);
+      const language = normalizeQuestionLanguage(raw.language);
       const explanation = asOptionalTrimmedString(raw.explanation, 6000);
       const examName = asOptionalTrimmedString(raw.examName, 120);
       const parsedYear = asFiniteNumber(raw.examYear);
@@ -627,6 +676,9 @@ export function prepareAdminImportRecord(
           ? parsedYear
           : undefined;
       const paperName = asOptionalTrimmedString(raw.paperName, 160);
+      const paperNumber = asOptionalTrimmedString(raw.paperNumber, 60);
+      const recruitingAuthority = asOptionalTrimmedString(raw.recruitingAuthority, 60);
+      const recruitmentName = asOptionalTrimmedString(raw.recruitmentName, 180);
       const parsedMarks = asFiniteNumber(raw.marks);
       const marks = parsedMarks !== undefined && parsedMarks >= 0 && parsedMarks <= 500 ? parsedMarks : undefined;
       const parsedWordLimit = asFiniteNumber(raw.wordLimit);
@@ -637,7 +689,15 @@ export function prepareAdminImportRecord(
       const questionNumber = asOptionalTrimmedString(raw.questionNumber, 40);
       const modelAnswer = asOptionalTrimmedString(raw.modelAnswer, 6000);
       const sourceReference = asOptionalTrimmedString(raw.sourceReference, 500);
+      const officialPaperUrl = asOptionalTrimmedString(raw.officialPaperUrl, 1000);
+      const answerKeySource = asOptionalTrimmedString(raw.answerKeySource, 300);
+      const disputeOrDeletionNote = asOptionalTrimmedString(raw.disputeOrDeletionNote, 500);
       const isVerified = typeof raw.isVerified === 'boolean' ? raw.isVerified : undefined;
+      const blocksPublication =
+        verificationStatus === 'paper_only_no_key' ||
+        verificationStatus === 'key_only_no_paper' ||
+        verificationStatus === 'unverified';
+      const isPublished = blocksPublication ? false : asBoolean(raw.isPublished, true);
 
       return {
         collectionName,
@@ -649,9 +709,11 @@ export function prepareAdminImportRecord(
           chapterId,
           subjectId,
           examinationId,
+          ...(courseId !== undefined ? { courseId } : {}),
           questionType,
           ...(questionFormat ? { questionFormat } : {}),
           ...(examCommission ? { examCommission } : {}),
+          ...(stage ? { stage } : {}),
           stem,
           options,
           correctOptionIndex,
@@ -660,13 +722,68 @@ export function prepareAdminImportRecord(
           ...(examName !== undefined ? { examName } : {}),
           ...(examYear !== undefined ? { examYear } : {}),
           ...(paperName !== undefined ? { paperName } : {}),
+          ...(paperNumber !== undefined ? { paperNumber } : {}),
+          ...(language ? { language } : {}),
+          ...(recruitingAuthority !== undefined ? { recruitingAuthority } : {}),
+          ...(recruitmentName !== undefined ? { recruitmentName } : {}),
           ...(marks !== undefined ? { marks } : {}),
           ...(wordLimit !== undefined ? { wordLimit } : {}),
           ...(questionNumber !== undefined ? { questionNumber } : {}),
           ...(modelAnswer !== undefined ? { modelAnswer } : {}),
           ...(sourceReference !== undefined ? { sourceReference } : {}),
+          ...(officialPaperUrl !== undefined ? { officialPaperUrl } : {}),
+          ...(answerKeySource !== undefined ? { answerKeySource } : {}),
+          ...(verificationStatus !== undefined ? { verificationStatus } : {}),
+          ...(disputeOrDeletionNote !== undefined ? { disputeOrDeletionNote } : {}),
+          ...(isDeletedQuestion !== undefined ? { isDeletedQuestion } : {}),
           ...(isVerified !== undefined ? { isVerified } : {}),
-          isPublished: asBoolean(raw.isPublished, true),
+          isPublished,
+          createdBy,
+        },
+      };
+    }
+
+    case 'pyqAnswerKeys': {
+      const examinationId = asTrimmedString(raw.examinationId);
+      const courseId = asOptionalTrimmedString(raw.courseId, 128);
+      const recruitingAuthority = asTrimmedString(raw.recruitingAuthority).slice(0, 60);
+      const recruitmentName = asTrimmedString(raw.recruitmentName).slice(0, 180);
+      const examName = asTrimmedString(raw.examName).slice(0, 160);
+      const parsedYear = asFiniteNumber(raw.examYear);
+      const examYear =
+        parsedYear !== undefined && Number.isInteger(parsedYear) && parsedYear >= 1950 && parsedYear <= 2100
+          ? parsedYear
+          : 2024;
+      const paperName = asOptionalTrimmedString(raw.paperName, 160);
+      const stage = normalizeExamStage(raw.stage);
+      const officialPaperUrl = asOptionalTrimmedString(raw.officialPaperUrl, 1000);
+      const answerKeySource = asTrimmedString(raw.answerKeySource).slice(0, 300);
+      const notes = asTrimmedString(raw.notes).slice(0, 2000);
+      if (!VALID_ID_REGEX.test(examinationId)) errors.push('Invalid examinationId.');
+      if (recruitingAuthority.length < 2) errors.push('recruitingAuthority must be at least 2 characters.');
+      if (recruitmentName.length < 2) errors.push('recruitmentName must be at least 2 characters.');
+      if (examName.length < 2) errors.push('examName must be at least 2 characters.');
+      if (answerKeySource.length < 2) errors.push('answerKeySource must be at least 2 characters.');
+      if (notes.length < 2) errors.push('notes must be at least 2 characters.');
+      return {
+        collectionName,
+        id,
+        errors,
+        payload: {
+          id,
+          examinationId,
+          ...(courseId !== undefined ? { courseId } : {}),
+          recruitingAuthority,
+          recruitmentName,
+          examName,
+          examYear,
+          ...(paperName !== undefined ? { paperName } : {}),
+          ...(stage ? { stage } : {}),
+          ...(officialPaperUrl !== undefined ? { officialPaperUrl } : {}),
+          answerKeySource,
+          verificationStatus: 'key_only_no_paper',
+          notes,
+          isPublished: asBoolean(raw.isPublished, false),
           createdBy,
         },
       };

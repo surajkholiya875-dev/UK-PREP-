@@ -257,9 +257,11 @@
         "chapterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "examinationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "maxLength": 128 },
         "questionType": { "type": "string", "enum": ["mcq", "pyq", "current_affairs"] },
         "questionFormat": { "type": "string", "enum": ["objective", "descriptive", "other"] },
         "examCommission": { "type": "string", "enum": ["UKPSC_PCS", "UKSSSC", "UPSC", "Other"] },
+        "stage": { "type": "string", "enum": ["Prelims", "Mains", "Screening", "Other"] },
         "stem": { "type": "string", "minLength": 5, "maxLength": 5000 },
         "options": { "type": "array", "description": "Bounded list of 0 (descriptive/other) or 2 to 5 answer choices." },
         "correctOptionIndex": { "type": "number" },
@@ -268,11 +270,20 @@
         "examName": { "type": "string", "maxLength": 120 },
         "examYear": { "type": "number" },
         "paperName": { "type": "string", "maxLength": 160 },
+        "paperNumber": { "type": "string", "maxLength": 60 },
+        "language": { "type": "string", "enum": ["English", "Hindi", "Bilingual"] },
+        "recruitingAuthority": { "type": "string", "maxLength": 60 },
+        "recruitmentName": { "type": "string", "maxLength": 180 },
         "marks": { "type": "number" },
         "wordLimit": { "type": "number" },
         "questionNumber": { "type": "string", "maxLength": 40 },
         "modelAnswer": { "type": "string", "maxLength": 6000 },
         "sourceReference": { "type": "string", "maxLength": 500 },
+        "officialPaperUrl": { "type": "string", "maxLength": 1000 },
+        "answerKeySource": { "type": "string", "maxLength": 300 },
+        "verificationStatus": { "type": "string", "enum": ["verified_final_key", "verified_provisional_key", "paper_only_no_key", "key_only_no_paper", "unverified"] },
+        "disputeOrDeletionNote": { "type": "string", "maxLength": 500 },
+        "isDeletedQuestion": { "type": "boolean" },
         "isVerified": { "type": "boolean" },
         "isPublished": { "type": "boolean" },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -280,6 +291,31 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "topicId", "chapterId", "subjectId", "examinationId", "questionType", "stem", "options", "correctOptionIndex", "difficulty", "isPublished", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PyqAnswerKeyDocument": {
+      "title": "PyqAnswerKeyDocument",
+      "description": "Official commission answer-key reference document stored when the original question paper is not available (never counted as published questions).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examinationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "recruitingAuthority": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "recruitmentName": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "examName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "examYear": { "type": "number" },
+        "paperName": { "type": "string", "maxLength": 160 },
+        "stage": { "type": "string", "enum": ["Prelims", "Mains", "Screening", "Other"] },
+        "officialPaperUrl": { "type": "string", "maxLength": 1000 },
+        "answerKeySource": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "verificationStatus": { "type": "string", "enum": ["key_only_no_paper"] },
+        "notes": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "isPublished": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "examinationId", "recruitingAuthority", "recruitmentName", "examName", "examYear", "answerKeySource", "verificationStatus", "notes", "isPublished", "createdBy", "createdAt", "updatedAt"]
     },
     "TestPaper": {
       "title": "TestPaper",
@@ -508,6 +544,10 @@
     "/questions/{questionId}": {
       "schema": { "$ref": "#/entities/Question" },
       "description": "Question bank items linked to topics."
+    },
+    "/pyqAnswerKeys/{docId}": {
+      "schema": { "$ref": "#/entities/PyqAnswerKeyDocument" },
+      "description": "Official answer-key reference documents where original question papers are unavailable."
     },
     "/tests/{testId}": {
       "schema": { "$ref": "#/entities/TestPaper" },

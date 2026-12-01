@@ -109,4 +109,12 @@ export const DIRTY_DOZEN_SCENARIOS: DirtyDozenScenario[] = [
     expectedResult: 'PERMISSION_DENIED',
     description: 'Non-admin student attempts to list all user profiles.',
   },
+  {
+    id: 'DD-13',
+    name: 'Unverified Objective PYQ Without Key Integrity',
+    collectionPath: '/questions/badPyq1',
+    operation: 'create',
+    expectedResult: 'PERMISSION_DENIED',
+    description: 'Admin/attacker attempts to write an objective question with correctOptionIndex: -1 and verificationStatus: verified_final_key without isDeletedQuestion: true.',
+  },
 ];

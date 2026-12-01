@@ -8,6 +8,14 @@ export type MaterialType = 'notes' | 'summary' | 'pyq_analysis' | 'current_affai
 export type QuestionType = 'mcq' | 'pyq' | 'current_affairs';
 export type QuestionFormat = 'objective' | 'descriptive' | 'other';
 export type ExamCommission = 'UKPSC_PCS' | 'UKSSSC' | 'UPSC' | 'Other';
+export type ExamStage = 'Prelims' | 'Mains' | 'Screening' | 'Other';
+export type QuestionLanguage = 'English' | 'Hindi' | 'Bilingual';
+export type PyqVerificationStatus =
+  | 'verified_final_key'
+  | 'verified_provisional_key'
+  | 'paper_only_no_key'
+  | 'key_only_no_paper'
+  | 'unverified';
 export type QuestionDifficulty = 'foundation' | 'standard' | 'advanced';
 export type TestType = 'mock' | 'sectional' | 'topic' | 'pyq' | 'current_affairs';
 export type CompletionStatus = 'not_started' | 'in_progress' | 'completed';
@@ -300,9 +308,11 @@ export interface Question {
   chapterId: string;
   subjectId: string;
   examinationId: string;
+  courseId?: string;
   questionType: QuestionType;
   questionFormat?: QuestionFormat;
   examCommission?: ExamCommission;
+  stage?: ExamStage;
   stem: string;
   options: string[];
   correctOptionIndex: number;
@@ -311,12 +321,41 @@ export interface Question {
   examName?: string;
   examYear?: number;
   paperName?: string;
+  paperNumber?: string;
+  language?: QuestionLanguage;
+  recruitingAuthority?: string;
+  recruitmentName?: string;
   marks?: number;
   wordLimit?: number;
   questionNumber?: string;
   modelAnswer?: string;
   sourceReference?: string;
+  officialPaperUrl?: string;
+  answerKeySource?: string;
+  verificationStatus?: PyqVerificationStatus;
+  disputeOrDeletionNote?: string;
+  isDeletedQuestion?: boolean;
   isVerified?: boolean;
+  isPublished: boolean;
+  createdBy: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface PyqAnswerKeyDocument {
+  id: string;
+  examinationId: string;
+  courseId?: string;
+  recruitingAuthority: string;
+  recruitmentName: string;
+  examName: string;
+  examYear: number;
+  paperName?: string;
+  stage?: ExamStage;
+  officialPaperUrl?: string;
+  answerKeySource: string;
+  verificationStatus: 'key_only_no_paper';
+  notes: string;
   isPublished: boolean;
   createdBy: string;
   createdAt: unknown;

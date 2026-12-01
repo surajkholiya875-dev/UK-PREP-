@@ -86,8 +86,16 @@ export function AdminOverviewPage() {
         fetchAllAdminCollection('announcements'),
       ]);
 
-      const pyqCount = questions.filter((q) => q.questionType === 'pyq').length;
-      const mcqCount = questions.length - pyqCount;
+      const pyqCount = questions.filter(
+        (q) =>
+          q.questionType === 'pyq' &&
+          q.isPublished === true &&
+          q.isVerified !== false &&
+          Boolean(q.examName?.trim()) &&
+          Number.isInteger(q.examYear) &&
+          !['paper_only_no_key', 'key_only_no_paper', 'unverified'].includes(q.verificationStatus || '')
+      ).length;
+      const mcqCount = questions.filter((q) => q.questionType !== 'pyq').length;
 
       setCounts({
         users: users.length,
