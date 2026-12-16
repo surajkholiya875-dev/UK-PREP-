@@ -53,7 +53,9 @@ export const BLUEPRINT_LIMITS = {
   MAX_OPTIONS: 5,
   MAX_TEST_QUESTIONS: 200,
   MAX_LINKED_COURSES: 50,
+  MAX_BATCH_ASSIGNED_ITEMS: 500,
   MAX_SYLLABUS_STAGES_JSON: 45000,
+  MAX_PRICE_INR: 100000,
 } as const;
 
 export const UTTARAKHAND_SUBJECT_TAXONOMY = [
@@ -194,6 +196,10 @@ export interface Course {
   syllabusVerifiedAt?: string;
   activeSyllabusVersionId?: string;
   externalSyllabusPdfUrl?: string;
+  isFree?: boolean;
+  priceInr?: number;
+  discountedPriceInr?: number;
+  currency?: 'INR';
   isPublished: boolean;
   sortOrder: number;
   createdBy: string;
@@ -382,14 +388,59 @@ export interface TestPaper {
   updatedAt: unknown;
 }
 
+export type EnrollmentPaymentStatus =
+  | 'free'
+  | 'paid'
+  | 'pending'
+  | 'failed'
+  | 'revoked'
+  | 'refunded'
+  | 'manual_admin';
+
+export type EnrollmentAccessSource = 'free_batch' | 'payment' | 'admin_manual';
+
 export interface Enrollment {
   id: string;
   userId: string;
   courseId: string;
   examinationId: string;
-  status: 'active' | 'archived';
+  status: 'active' | 'archived' | 'revoked';
+  paymentStatus?: EnrollmentPaymentStatus;
+  accessSource?: EnrollmentAccessSource;
+  paymentOrderId?: string;
+  amountPaidInr?: number;
+  paidAt?: unknown;
+  grantedByAdminUid?: string;
+  revokedAt?: unknown;
+  revokedByAdminUid?: string;
+  notes?: string;
   enrolledAt: unknown;
   updatedAt: unknown;
+}
+
+export interface PaymentOrder {
+  id: string;
+  userId: string;
+  userEmail?: string;
+  userName?: string;
+  courseId: string;
+  courseTitle: string;
+  examinationId: string;
+  amountInr: number;
+  amountPaise: number;
+  currency: 'INR';
+  provider: 'razorpay' | 'ukprep_checkout';
+  razorpayOrderId?: string;
+  providerPaymentId?: string;
+  paymentMethod?: 'upi' | 'card' | 'netbanking' | 'razorpay';
+  payerReference?: string;
+  status: 'created' | 'paid' | 'failed' | 'refunded';
+  failureReason?: string;
+  verifiedOnServer: boolean;
+  createdAt: unknown;
+  paidAt?: unknown;
+  updatedAt: unknown;
+  expiresAt?: unknown;
 }
 
 export interface TestAttemptReviewItem {
@@ -490,5 +541,49 @@ export interface PlatformSettings {
   maintenanceNotice?: string;
   allowNewRegistrations: boolean;
   updatedBy: string;
+  updatedAt: unknown;
+}
+
+export type BatchStatus = 'draft' | 'published' | 'unpublished' | 'archived';
+
+export interface Batch {
+  id: string;
+  name: string;
+  examinationId: string;
+  courseId: string;
+  sessionYear: string;
+  description?: string;
+  startDate?: string;
+  endDate?: string;
+  status: BatchStatus;
+  isPublished: boolean;
+  assignedCourseIds: string[];
+  assignedSubjectIds: string[];
+  assignedUnitIds: string[];
+  assignedChapterIds: string[];
+  assignedTopicIds: string[];
+  assignedMaterialIds: string[];
+  assignedQuestionIds: string[];
+  assignedTestIds: string[];
+  createdBy: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export type BatchEnrollmentStatus = 'active' | 'revoked';
+
+export interface BatchEnrollment {
+  id: string;
+  userId: string;
+  batchId: string;
+  examinationId: string;
+  courseId: string;
+  status: BatchEnrollmentStatus;
+  accessSource: 'student_enroll' | 'admin_manual';
+  enrolledAt: unknown;
+  grantedByAdminUid?: string;
+  revokedAt?: unknown;
+  revokedByAdminUid?: string;
+  notes?: string;
   updatedAt: unknown;
 }

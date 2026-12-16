@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronRight } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronRight, Lock } from 'lucide-react';
 import { EmptyState } from '../ui/StateBlocks';
 import {
   buildCanonicalSubjectGroups,
@@ -28,6 +28,9 @@ interface SubjectCardsSectionProps {
   heading?: string;
   emptyTitle?: string;
   emptyDescription?: string;
+  isCourseLocked?: boolean;
+  lockedSubjectKeys?: Set<string>;
+  onLockedClick?: (group: CanonicalSubjectGroup) => void;
 }
 
 export function SubjectCardsSection({
@@ -39,6 +42,9 @@ export function SubjectCardsSection({
   heading = 'Subjects',
   emptyTitle = 'No published subjects available',
   emptyDescription = 'Published subjects will appear here once they are published in Admin.',
+  isCourseLocked = false,
+  lockedSubjectKeys,
+  onLockedClick,
 }: SubjectCardsSectionProps) {
   const [sortBy, setSortBy] = useState<SubjectSortOption>('recommended');
 
@@ -192,6 +198,45 @@ export function SubjectCardsSection({
             const targetHref = courseId
               ? `/student/courses/${encodeURIComponent(courseId)}/subjects/${encodeURIComponent(group.routeKey)}`
               : `/student/syllabus/${encodeURIComponent(group.routeKey)}`;
+
+            const isLocked =
+              isCourseLocked || Boolean(lockedSubjectKeys?.has(group.routeKey));
+
+            if (isLocked) {
+              return (
+                <button
+                  key={group.routeKey}
+                  type="button"
+                  onClick={() => onLockedClick?.(group)}
+                  className="text-left group rounded-xl border border-edge bg-panel/80 p-5 shadow-sm transition hover:border-amber-400/60 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs text-accent-text">{categoryLabel}</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-400">
+                      <Lock className="h-3 w-3" />
+                      <span>Locked</span>
+                    </span>
+                  </div>
+                  <h4 className="mt-2 text-lg font-semibold text-ink group-hover:text-amber-400">
+                    {group.title}
+                  </h4>
+                  {group.primarySubject.description && (
+                    <p className="mt-2 line-clamp-3 text-sm leading-5 text-ink-muted">
+                      {group.primarySubject.description}
+                    </p>
+                  )}
+                  <div className="mt-4 flex items-center justify-between border-t border-edge pt-3 text-xs">
+                    <span className="text-ink-muted">
+                      {topicCount} {topicCount === 1 ? 'topic' : 'topics'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-amber-400">
+                      <Lock className="h-3 w-3" />
+                      <span>Enroll to Unlock</span>
+                    </span>
+                  </div>
+                </button>
+              );
+            }
 
             return (
               <Link

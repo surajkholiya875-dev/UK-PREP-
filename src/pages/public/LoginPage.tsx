@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, KeyRound, Mail } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { BrandMark } from '../../components/ui/BrandMark';
@@ -20,6 +20,12 @@ export function LoginPage() {
     clearAuthError,
   } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const rawRedirect = searchParams.get('redirect') || '';
+  const safeRedirect =
+    rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && !rawRedirect.startsWith('/\\')
+      ? rawRedirect
+      : '/student/dashboard';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -40,9 +46,9 @@ export function LoginPage() {
     } else if (isAdmin) {
       navigate('/admin/overview', { replace: true });
     } else {
-      navigate('/student/dashboard', { replace: true });
+      navigate(safeRedirect, { replace: true });
     }
-  }, [firebaseUser, isAdmin, isAuthReady, isAccountDisabled, needsEmailVerification, navigate]);
+  }, [firebaseUser, isAdmin, isAuthReady, isAccountDisabled, needsEmailVerification, navigate, safeRedirect]);
 
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -275,7 +281,10 @@ export function LoginPage() {
 
           <p className="mt-6 pt-5 border-t border-edge text-center text-xs text-ink-muted">
             New aspirant?{' '}
-            <Link to="/register" className="font-semibold text-accent-text hover:text-accent-hover hover:underline">
+            <Link
+              to={rawRedirect ? `/register?redirect=${encodeURIComponent(safeRedirect)}` : '/register'}
+              className="font-semibold text-accent-text hover:text-accent-hover hover:underline"
+            >
               Create a student account
             </Link>
           </p>

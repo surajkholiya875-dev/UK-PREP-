@@ -60,6 +60,7 @@ export interface VerifiedRequestUser {
 
 export interface AuthenticatedRequest extends Request {
   authUser?: VerifiedRequestUser;
+  rawIdToken?: string;
 }
 
 const BOOTSTRAP_ADMIN_EMAIL = 'surajkholiya875@gmail.com';
@@ -71,6 +72,30 @@ export function resolveServerRole(decoded: DecodedIdToken): 'student' | 'admin' 
     decoded.email.trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL;
 
   return isVerifiedOwner ? 'admin' : 'student';
+}
+
+export async function resolveOptionalBearerToken(
+  req: Request
+): Promise<{ user: VerifiedRequestUser; idToken: string } | null> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken) return null;
+  try {
+    const decoded = await getAuth(getAdminApp()).verifyIdToken(idToken);
+    return {
+      idToken,
+      user: {
+        uid: decoded.uid,
+        email: decoded.email ?? null,
+        emailVerified: Boolean(decoded.email_verified),
+        role: resolveServerRole(decoded),
+        claims: { ...decoded },
+      },
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function verifyBearerToken(
@@ -102,6 +127,7 @@ export async function verifyBearerToken(
       role,
       claims: { ...decoded },
     };
+    req.rawIdToken = idToken;
     next();
   } catch {
     res.status(401).json({ error: 'Invalid or expired Firebase ID token.' });

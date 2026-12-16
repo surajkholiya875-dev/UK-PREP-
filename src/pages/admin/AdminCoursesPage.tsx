@@ -17,10 +17,13 @@ import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../compo
 import { ADMIN_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
 import { CATALOGUE_CATEGORIES } from '../../data/uttarakhandGovtJobsCatalog';
+import { formatInr, resolveEffectiveCoursePricing } from '../../lib/coursePricing';
 import { buildGovtJobsCatalogSyncPlan, isPrimaryUkpcsCourse } from '../../lib/govtJobsCatalogSync';
 import {
+  adminApplyDefaultCoursePricing,
   clampString,
   deleteAdminEntity,
+  fetchAdminEnrollmentsSummary,
   fetchAllAdminCollection,
   formatFirestoreErrorMessage,
   generateSafeId,
@@ -70,6 +73,9 @@ const createInitialForm = (examId = '') => ({
   syllabusSourceUrl: '',
   externalSyllabusPdfUrl: '',
   sortOrder: 1,
+  isFree: false,
+  priceInr: 499,
+  discountedPriceInr: '' as number | '',
   isPublished: true,
 });
 
@@ -77,6 +83,7 @@ export function AdminCoursesPage() {
   const { firebaseUser } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [applyingDefaultPricing, setApplyingDefaultPricing] = useState(false);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
   const [syncProgress, setSyncProgress] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -89,6 +96,7 @@ export function AdminCoursesPage() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [courseSyllabi, setCourseSyllabi] = useState<CourseSyllabusVersion[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [enrollmentCounts, setEnrollmentCounts] = useState<Record<string, number>>({});
 
   const [selectedExamId, setSelectedExamId] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CourseStatus>('all');
@@ -99,18 +107,24 @@ export function AdminCoursesPage() {
     setLoading(true);
     setError(null);
     try {
-      const [crs, exms, subjs, syls, anns] = await Promise.all([
+      const [crs, exms, subjs, syls, anns, enrollSummary] = await Promise.all([
         fetchAllAdminCollection<Course>('courses'),
         fetchAllAdminCollection<Examination>('examinations'),
         fetchAllAdminCollection<Subject>('subjects'),
         fetchAllAdminCollection<CourseSyllabusVersion>('courseSyllabi'),
         fetchAllAdminCollection<Announcement>('announcements'),
+        fetchAdminEnrollmentsSummary().catch(() => ({
+          enrollments: [],
+          paymentOrders: [],
+          enrollmentCountsByCourse: {} as Record<string, number>,
+        })),
       ]);
       setCourses([...crs].sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)));
       setExams([...exms].sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)));
       setSubjects(subjs);
       setCourseSyllabi(syls);
       setAnnouncements(anns);
+      setEnrollmentCounts(enrollSummary.enrollmentCountsByCourse || {});
       if (exms.length > 0) {
         setForm((p) => (p.examinationId ? p : { ...p, examinationId: exms[0].id }));
       }
@@ -194,6 +208,26 @@ export function AdminCoursesPage() {
     }
   };
 
+  const handleApplyDefaultPricing = async () => {
+    if (applyingDefaultPricing) return;
+    setApplyingDefaultPricing(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminApplyDefaultCoursePricing();
+      await loadData();
+      setNotice(
+        res.updatedCount > 0
+          ? `Applied default INR pricing to ${res.updatedCount} batch(es). Only UKPCS Batch 1 remains Free; all other batches require paid enrollment.`
+          : 'All courses already have valid Free/Paid pricing configured.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to apply default batch pricing.');
+    } finally {
+      setApplyingDefaultPricing(false);
+    }
+  };
+
   const visibleCourses = useMemo(() => {
     return courses.filter((course) => {
       if (selectedExamId && course.examinationId !== selectedExamId) return false;
@@ -249,6 +283,21 @@ export function AdminCoursesPage() {
     const existingCourse = isEdit ? courses.find((c) => c.id === editingId) : undefined;
     const isPublishedValue = form.status === 'archived' ? false : form.isPublished;
 
+    const normalizedPrice = form.isFree ? 0 : Math.round(Number(form.priceInr) || 0);
+    if (!form.isFree && (normalizedPrice <= 0 || normalizedPrice > 100000)) {
+      setError('Paid batch price must be between ₹1 and ₹1,00,000.');
+      return;
+    }
+
+    const rawDiscount =
+      !form.isFree && form.discountedPriceInr !== '' && Number(form.discountedPriceInr) > 0
+        ? Math.round(Number(form.discountedPriceInr))
+        : 0;
+    if (rawDiscount > 0 && rawDiscount >= normalizedPrice) {
+      setError('Discounted price must be lower than the regular batch price.');
+      return;
+    }
+
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -288,6 +337,10 @@ export function AdminCoursesPage() {
           ...(existingCourse?.activeSyllabusVersionId
             ? { activeSyllabusVersionId: existingCourse.activeSyllabusVersionId }
             : {}),
+          isFree: form.isFree,
+          priceInr: normalizedPrice,
+          discountedPriceInr: form.isFree ? 0 : rawDiscount,
+          currency: 'INR',
           sortOrder: Math.min(Math.max(0, Number(form.sortOrder) || 0), 10000),
           isPublished: isPublishedValue,
           createdBy: existingCourse?.createdBy ?? firebaseUser.uid,
@@ -380,6 +433,14 @@ export function AdminCoursesPage() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={applyingDefaultPricing}
+                  onClick={() => void handleApplyDefaultPricing()}
+                  className="px-3 py-2 text-xs font-medium rounded-lg border border-edge-strong bg-subtle text-ink hover:border-accent disabled:opacity-60 whitespace-nowrap"
+                >
+                  {applyingDefaultPricing ? 'Applying Pricing...' : 'Apply Default Batch Pricing'}
+                </button>
                 <Link
                   to="/admin/syllabi"
                   className="px-3 py-2 text-xs font-medium rounded-lg border border-edge-strong bg-subtle text-ink hover:border-accent whitespace-nowrap"
@@ -879,6 +940,70 @@ export function AdminCoursesPage() {
                   </div>
                 </div>
 
+                <div className="rounded-lg border border-edge bg-subtle p-3 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-ink">Batch Access &amp; Pricing (INR)</span>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-ink cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.isFree}
+                        onChange={(e) => {
+                          const nextFree = e.target.checked;
+                          setForm((p) => ({
+                            ...p,
+                            isFree: nextFree,
+                            priceInr: nextFree ? 0 : p.priceInr > 0 ? p.priceInr : 499,
+                            discountedPriceInr: nextFree ? '' : p.discountedPriceInr,
+                          }));
+                        }}
+                        className="accent-accent"
+                      />
+                      <span>Free Batch (₹0)</span>
+                    </label>
+                  </div>
+                  {!form.isFree && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="crs-price" className="block text-[11px] font-medium text-ink-muted mb-1">
+                          Batch Price (₹)
+                        </label>
+                        <input
+                          id="crs-price"
+                          type="number"
+                          min={1}
+                          max={100000}
+                          required={!form.isFree}
+                          value={form.priceInr}
+                          onChange={(e) =>
+                            setForm((p) => ({ ...p, priceInr: Number(e.target.value) }))
+                          }
+                          className="w-full px-2.5 py-2 text-xs rounded-lg border border-edge-strong bg-field text-ink font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="crs-discount" className="block text-[11px] font-medium text-ink-muted mb-1">
+                          Offer Price (₹, optional)
+                        </label>
+                        <input
+                          id="crs-discount"
+                          type="number"
+                          min={0}
+                          max={100000}
+                          placeholder="Leave blank"
+                          value={form.discountedPriceInr}
+                          onChange={(e) =>
+                            setForm((p) => ({
+                              ...p,
+                              discountedPriceInr: e.target.value === '' ? '' : Number(e.target.value),
+                            }))
+                          }
+                          className="w-full px-2.5 py-2 text-xs rounded-lg border border-edge-strong bg-field text-ink font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <label className="flex items-center gap-2 text-xs font-medium text-ink">
                   <input
                     type="checkbox"
@@ -971,6 +1096,8 @@ export function AdminCoursesPage() {
                 {visibleCourses.map((c) => {
                   const ex = examMap.get(c.examinationId);
                   const isUkpcs = isPrimaryUkpcsCourse(c, ex);
+                  const pricing = resolveEffectiveCoursePricing(c, ex);
+                  const enrolledCount = enrollmentCounts[c.id] ?? 0;
                   const sylCount = courseSyllabi.filter((s) => s.courseId === c.id).length;
                   const effectiveStatus: CourseStatus =
                     c.status ?? (c.isPublished ? 'active' : 'draft');
@@ -987,14 +1114,29 @@ export function AdminCoursesPage() {
                           {' · '}
                           {effectiveStatus.toUpperCase()}
                         </div>
-                        <h3 className="mt-1 text-sm font-semibold text-ink">
-                          {c.title}
-                          {isUkpcs && (
-                            <span className="ml-2 text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
-                              [Primary UKPCS Preserved]
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-semibold text-ink">
+                            {c.title}
+                            {isUkpcs && (
+                              <span className="ml-2 text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                                [Primary UKPCS Preserved]
+                              </span>
+                            )}
+                          </h3>
+                          {pricing.isFree ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold uppercase tracking-wide">
+                              FREE
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[10px] font-mono font-semibold">
+                              {formatInr(pricing.payableInr)}
+                              {pricing.hasDiscount ? ` (MRP ${formatInr(pricing.priceInr)})` : ''}
                             </span>
                           )}
-                        </h3>
+                          <span className="px-2 py-0.5 rounded bg-subtle border border-edge text-ink-muted text-[10px] font-mono">
+                            Enrolled: {enrolledCount}
+                          </span>
+                        </div>
                         {c.summary && (
                           <p className="mt-1 text-xs text-ink-muted line-clamp-2">{c.summary}</p>
                         )}
@@ -1030,6 +1172,7 @@ export function AdminCoursesPage() {
                           type="button"
                           aria-label={`Edit ${c.title}`}
                           onClick={() => {
+                            const effectivePricing = resolveEffectiveCoursePricing(c, ex);
                             setEditingId(c.id);
                             setForm({
                               examinationId: c.examinationId,
@@ -1061,6 +1204,9 @@ export function AdminCoursesPage() {
                               syllabusSourceUrl: c.syllabusSourceUrl || '',
                               externalSyllabusPdfUrl: c.externalSyllabusPdfUrl || '',
                               sortOrder: c.sortOrder,
+                              isFree: effectivePricing.isFree,
+                              priceInr: effectivePricing.priceInr,
+                              discountedPriceInr: effectivePricing.discountedPriceInr ?? '',
                               isPublished: c.isPublished,
                             });
                             setConfirmDeleteId(null);

@@ -1,15 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Check, ExternalLink, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
+import { ArrowRight, Check, ExternalLink, Lock, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
+import { CourseCheckoutModal } from '../../components/student/CourseCheckoutModal';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
 import { CATALOGUE_CATEGORIES } from '../../data/uttarakhandGovtJobsCatalog';
+import {
+  CoursePricingResolution,
+  formatInr,
+  resolveEffectiveCoursePricing,
+} from '../../lib/coursePricing';
 import { inferCourseCatalogueMetadata, ResolvedCourseMeta } from '../../lib/govtJobsCatalogSync';
 import { isSubjectInCourse, isTopicInCourse, safeSortOrder } from '../../lib/syllabusHierarchy';
 import {
-  enrollInCourse,
+  enrollFreeBatch,
   fetchPublishedCollection,
   fetchStudentOwned,
   subscribePublishedCollection,
@@ -34,11 +40,13 @@ interface EnrichedCourseItem {
   course: Course;
   exam?: Examination;
   meta: ResolvedCourseMeta;
+  pricing: CoursePricingResolution;
   subjectCount: number;
   topicCount: number;
   completedTopicCount: number;
   completionPercent: number;
   isEnrolled: boolean;
+  isRevoked: boolean;
 }
 
 const QUALIFICATION_OPTIONS: QualificationLevel[] = [
@@ -64,6 +72,10 @@ export function MyCoursesPage() {
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [progress, setProgress] = useState<LearningProgress[]>([]);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
+  const [checkoutTarget, setCheckoutTarget] = useState<{
+    course: Course;
+    pricing: CoursePricingResolution;
+  } | null>(null);
 
   // 9 required filters + keyword search
   const [searchTerm, setSearchTerm] = useState('');
@@ -124,6 +136,10 @@ export function MyCoursesPage() {
     () => new Set(enrollments.filter((e) => e.status === 'active').map((e) => e.courseId)),
     [enrollments]
   );
+  const revokedEnrollmentIds = useMemo(
+    () => new Set(enrollments.filter((e) => e.status === 'revoked').map((e) => e.courseId)),
+    [enrollments]
+  );
 
   const completedTopicIdSet = useMemo(
     () =>
@@ -143,6 +159,7 @@ export function MyCoursesPage() {
       .map((course) => {
         const exam = examMap.get(course.examinationId);
         const meta = inferCourseCatalogueMetadata(course, exam);
+        const pricing = resolveEffectiveCoursePricing(course, exam);
         const courseSubjects = subjects.filter((s) => isSubjectInCourse(s, course.id));
         const courseSubjectIds = new Set(courseSubjects.map((s) => s.id));
         const courseTopics = topics.filter((t) => isTopicInCourse(t, course.id, courseSubjectIds));
@@ -154,14 +171,16 @@ export function MyCoursesPage() {
           course,
           exam,
           meta,
+          pricing,
           subjectCount: courseSubjects.length,
           topicCount: courseTopics.length,
           completedTopicCount: completedCount,
           completionPercent,
           isEnrolled: activeEnrollmentIds.has(course.id),
+          isRevoked: revokedEnrollmentIds.has(course.id),
         };
       });
-  }, [courses, examMap, subjects, topics, completedTopicIdSet, activeEnrollmentIds]);
+  }, [courses, examMap, subjects, topics, completedTopicIdSet, activeEnrollmentIds, revokedEnrollmentIds]);
 
   const explorePool = useMemo(
     () =>
@@ -285,13 +304,13 @@ export function MyCoursesPage() {
     })).filter((section) => section.items.length > 0);
   }, [filteredExploreItems]);
 
-  const handleEnroll = async (course: Course) => {
+  const handleEnrollFree = async (course: Course) => {
     if (!firebaseUser) return;
     setEnrollingId(course.id);
     setError(null);
     setSuccessMsg(null);
     try {
-      const created = await enrollInCourse(firebaseUser.uid, course.id, course.examinationId);
+      const created = await enrollFreeBatch(course.id);
       setEnrollments((prev) => [...prev.filter((e) => e.courseId !== course.id), created]);
       setSuccessMsg(`You are enrolled in "${course.title}".`);
     } catch (err) {
@@ -304,11 +323,13 @@ export function MyCoursesPage() {
   const renderCourseCard = ({
     course,
     meta,
+    pricing,
     subjectCount,
     topicCount,
     completedTopicCount,
     completionPercent,
     isEnrolled,
+    isRevoked,
   }: EnrichedCourseItem) => (
     <article
       key={course.id}
@@ -403,6 +424,28 @@ export function MyCoursesPage() {
             </div>
           </div>
         )}
+        <div className="pt-1 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-baseline gap-2">
+            <span
+              className={`font-mono text-sm font-bold ${
+                pricing.isFree ? 'text-emerald-400' : 'text-amber-400'
+              }`}
+            >
+              {pricing.isFree ? 'FREE' : formatInr(pricing.payableInr)}
+            </span>
+            {pricing.hasDiscount && (
+              <>
+                <span className="font-mono text-[11px] text-ink-faint line-through">
+                  {formatInr(pricing.priceInr)}
+                </span>
+                <span className="text-[11px] font-semibold text-emerald-400">
+                  {pricing.discountPercent}% OFF
+                </span>
+              </>
+            )}
+          </div>
+          <span className="text-[11px] text-ink-faint">{pricing.tierLabel}</span>
+        </div>
       </div>
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-edge pt-4">
@@ -439,14 +482,27 @@ export function MyCoursesPage() {
             <Check className="h-3.5 w-3.5" />
             <span>Enrolled</span>
           </span>
-        ) : (
+        ) : isRevoked ? (
+          <span className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs font-semibold text-red-400 whitespace-nowrap">
+            <Lock className="h-3.5 w-3.5" />
+            <span>Revoked</span>
+          </span>
+        ) : pricing.isFree ? (
           <button
             type="button"
             disabled={enrollingId === course.id}
-            onClick={() => void handleEnroll(course)}
+            onClick={() => void handleEnrollFree(course)}
             className="rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-60 whitespace-nowrap transition-colors"
           >
-            {enrollingId === course.id ? 'Enrolling...' : 'Enroll'}
+            {enrollingId === course.id ? 'Enrolling...' : 'Enroll Free'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setCheckoutTarget({ course, pricing })}
+            className="rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent-hover whitespace-nowrap transition-colors"
+          >
+            Buy Now · {formatInr(pricing.payableInr)}
           </button>
         )}
       </div>
@@ -745,6 +801,26 @@ export function MyCoursesPage() {
           </div>
         )}
       </div>
+
+      {checkoutTarget && (
+        <CourseCheckoutModal
+          course={{
+            id: checkoutTarget.course.id,
+            title: checkoutTarget.course.title,
+            summary: checkoutTarget.course.summary,
+          }}
+          pricing={checkoutTarget.pricing}
+          onClose={() => setCheckoutTarget(null)}
+          onSuccess={(paidCourseId) => {
+            setCheckoutTarget(null);
+            setSuccessMsg(
+              `Payment verified and access unlocked for "${checkoutTarget.course.title}".`
+            );
+            void loadData();
+            void paidCourseId;
+          }}
+        />
+      )}
     </AppShell>
   );
 }

@@ -8,21 +8,31 @@ import {
   ClipboardCheck,
   ExternalLink,
   FileText,
+  FolderKanban,
   TrendingUp,
 } from 'lucide-react';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/StateBlocks';
 import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
+import {
+  isBatchStudentAccessible,
+  resolveBatchLearningResources,
+} from '../../lib/batchAccess';
+import { getActiveEnrolledCourseIds } from '../../lib/coursePricing';
 import { inferCourseCatalogueMetadata } from '../../lib/govtJobsCatalogSync';
 import { isSubjectInCourse, isTopicInCourse } from '../../lib/syllabusHierarchy';
 import {
   fetchPublishedCollection,
+  fetchStudentBatchAccessData,
   fetchStudentOwned,
+  subscribePublishedBatches,
   subscribePublishedCollection,
 } from '../../services/firestoreService';
 import {
   Announcement,
+  Batch,
+  BatchEnrollment,
   Bookmark,
   Course,
   CourseSyllabusVersion,
@@ -39,6 +49,8 @@ export function StudentDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [batchEnrollments, setBatchEnrollments] = useState<BatchEnrollment[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [exams, setExams] = useState<Examination[]>([]);
   const [courseSyllabi, setCourseSyllabi] = useState<CourseSyllabusVersion[]>([]);
@@ -54,8 +66,9 @@ export function StudentDashboardPage() {
     setLoading(true);
     setError(null);
     try {
-      const [enr, crs, exms, syls, subjs, tpcs, prog, att, bm, ann] = await Promise.all([
+      const [enr, batchData, crs, exms, syls, subjs, tpcs, prog, att, bm, ann] = await Promise.all([
         fetchStudentOwned<Enrollment>('enrollments', firebaseUser.uid),
+        fetchStudentBatchAccessData(firebaseUser.uid),
         fetchPublishedCollection<Course>('courses'),
         fetchPublishedCollection<Examination>('examinations'),
         fetchPublishedCollection<CourseSyllabusVersion>('courseSyllabi'),
@@ -67,6 +80,8 @@ export function StudentDashboardPage() {
         fetchPublishedCollection<Announcement>('announcements'),
       ]);
       setEnrollments(enr);
+      setBatches(batchData.batches);
+      setBatchEnrollments(batchData.batchEnrollments);
       setCourses(crs);
       setExams(exms);
       setCourseSyllabi(syls);
@@ -96,6 +111,16 @@ export function StudentDashboardPage() {
     const unsubSubjects = subscribePublishedCollection<Subject>('subjects', setSubjects);
     const unsubTopics = subscribePublishedCollection<Topic>('topics', setTopics);
     const unsubAnns = subscribePublishedCollection<Announcement>('announcements', setAnnouncements);
+    const unsubBatches = subscribePublishedBatches((published) => {
+      setBatches((prev) => {
+        const merged = new Map<string, Batch>();
+        for (const existing of prev) {
+          if (existing.status === 'archived') merged.set(existing.id, existing);
+        }
+        for (const pub of published) merged.set(pub.id, pub);
+        return Array.from(merged.values());
+      });
+    });
 
     return () => {
       unsubCourses();
@@ -104,6 +129,7 @@ export function StudentDashboardPage() {
       unsubSubjects();
       unsubTopics();
       unsubAnns();
+      unsubBatches();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firebaseUser?.uid]);
@@ -133,11 +159,38 @@ export function StudentDashboardPage() {
   }, [submittedAttempts]);
 
   const examMap = useMemo(() => new Map(exams.map((e) => [e.id, e])), [exams]);
+  const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
+
+  const enrolledBatchCards = useMemo(() => {
+    const enrollmentByBatchId = new Map(batchEnrollments.map((e) => [e.batchId, e]));
+    return batches
+      .filter((batch) => isBatchStudentAccessible(batch, enrollmentByBatchId.get(batch.id)))
+      .map((batch) => {
+        const exam = examMap.get(batch.examinationId);
+        const parentCourse = courseMap.get(batch.courseId);
+        const resolved = resolveBatchLearningResources(batch, {
+          courses,
+          subjects,
+          topics,
+        });
+        return {
+          batch,
+          exam,
+          parentCourse,
+          subjectCount: resolved.counts.subjects,
+          topicCount: resolved.counts.topics,
+          testCount: batch.assignedTestIds.length,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.batch.sessionYear.localeCompare(a.batch.sessionYear) ||
+          a.batch.name.localeCompare(b.batch.name)
+      );
+  }, [batches, batchEnrollments, examMap, courseMap, courses, subjects, topics]);
 
   const enrolledCourseCards = useMemo(() => {
-    const activeIds = new Set(
-      enrollments.filter((e) => e.status === 'active').map((e) => e.courseId)
-    );
+    const activeIds = getActiveEnrolledCourseIds(enrollments);
     return courses
       .filter((c) => activeIds.has(c.id))
       .map((course) => {
@@ -224,11 +277,16 @@ export function StudentDashboardPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-panel border border-edge rounded-xl p-5 shadow-sm">
                 <div className="flex items-center justify-between text-ink-muted text-xs font-medium">
-                  <span>Enrolled Courses</span>
+                  <span>Courses &amp; Batches</span>
                   <BookOpen className="w-4 h-4 text-accent-text" />
                 </div>
-                <div className="mt-3 text-2xl font-bold font-mono tabular-nums text-ink">
-                  {enrolledCourseCards.length}
+                <div className="mt-3 flex items-baseline gap-2">
+                  <span className="text-2xl font-bold font-mono tabular-nums text-ink">
+                    {enrolledCourseCards.length}
+                  </span>
+                  <span className="text-xs text-ink-faint font-mono tabular-nums">
+                    courses · {enrolledBatchCards.length} batches
+                  </span>
                 </div>
               </div>
 
@@ -269,8 +327,77 @@ export function StudentDashboardPage() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Enrolled Courses + Exam-Wise Syllabus Tracker */}
+              {/* My Batches + Enrolled Courses + Exam-Wise Syllabus Tracker */}
               <div className="lg:col-span-7 space-y-6">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-semibold text-ink flex items-center gap-2">
+                      <FolderKanban className="w-4 h-4 text-accent-text" />
+                      <span>My Batches</span>
+                    </h3>
+                    <Link
+                      to="/student/batches"
+                      className="text-xs font-medium text-accent-text hover:text-accent-hover hover:underline"
+                    >
+                      Browse batches
+                    </Link>
+                  </div>
+
+                  {enrolledBatchCards.length === 0 ? (
+                    <div className="bg-panel border border-edge rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="text-xs text-ink-muted">
+                        You are not enrolled in any study batch yet. Browse published cohorts to unlock curated syllabus modules and tests.
+                      </div>
+                      <Link
+                        to="/student/batches"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-edge-strong bg-field text-ink hover:border-amber-400 shrink-0 self-start sm:self-center"
+                      >
+                        <span>Explore Batches</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {enrolledBatchCards.map(
+                        ({ batch, exam, parentCourse, subjectCount, topicCount, testCount }) => (
+                          <div
+                            key={batch.id}
+                            className="bg-panel border border-edge rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm hover:border-amber-400/60 transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                                <span className="font-semibold text-amber-400">
+                                  {exam?.code || 'Exam'} · {batch.sessionYear}
+                                </span>
+                                {batch.status === 'archived' && (
+                                  <span className="text-ink-faint">· Archived Cohort</span>
+                                )}
+                              </div>
+                              <Link
+                                to={`/student/batches/${encodeURIComponent(batch.id)}`}
+                                className="mt-1 block text-sm sm:text-base font-bold text-ink hover:text-amber-400 transition-colors truncate"
+                              >
+                                {batch.name}
+                              </Link>
+                              <div className="mt-1 text-xs text-ink-faint tabular-nums">
+                                {parentCourse ? `${parentCourse.title} · ` : ''}
+                                {subjectCount} subjects · {topicCount} topics · {testCount} tests
+                              </div>
+                            </div>
+                            <Link
+                              to={`/student/batches/${encodeURIComponent(batch.id)}`}
+                              className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent-hover whitespace-nowrap shrink-0 self-start sm:self-center"
+                            >
+                              <span>Open Batch</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </Link>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-base font-semibold text-ink">

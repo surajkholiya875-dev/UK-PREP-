@@ -1,23 +1,40 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, ClipboardCheck, Clock, FileText, RotateCcw } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
+import { CourseCheckoutModal, CourseLockPaywallCard } from '../../components/student/CourseCheckoutModal';
 import { AppShell } from '../../components/ui/AppShell';
 import { MarkdownContent } from '../../components/ui/MarkdownContent';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { TestReviewSection } from '../../components/ui/TestReviewSection';
 import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
+import {
+  buildBatchContentAccessSummary,
+  hasContentAccess,
+} from '../../lib/batchAccess';
+import {
+  getCourseIdsForTopic,
+  hasActiveCourseAccess,
+  resolveEffectiveCoursePricing,
+} from '../../lib/coursePricing';
 import { findSubjectGroupByParam, formatSubjectDisplayTitle } from '../../lib/syllabusHierarchy';
 import {
+  enrollFreeBatch,
   fetchPublishedCollection,
+  fetchStudentBatchAccessData,
   fetchStudentOwned,
   saveTopicProgress,
   subscribePublishedCollection,
   toggleBookmark,
 } from '../../services/firestoreService';
 import {
+  Batch,
+  BatchEnrollment,
   Bookmark,
   Chapter,
+  Course,
+  Enrollment,
+  Examination,
   LearningProgress,
   StudyMaterial,
   Subject,
@@ -122,6 +139,13 @@ export function StudentTopicDetailPage() {
   const [chapter, setChapter] = useState<Chapter | null>(null);
   const [unit, setUnit] = useState<Unit | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [exams, setExams] = useState<Examination[]>([]);
+  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [batchEnrollments, setBatchEnrollments] = useState<BatchEnrollment[]>([]);
+  const [enrollingFree, setEnrollingFree] = useState(false);
+  const [showCheckout, setShowCheckout] = useState(false);
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
   const [topicTests, setTopicTests] = useState<TestPaper[]>([]);
   const [pastAttempts, setPastAttempts] = useState<TestAttempt[]>([]);
@@ -165,6 +189,10 @@ export function StudentTopicDetailPage() {
         allSubjects,
         allMaterials,
         allTests,
+        allCourses,
+        allExams,
+        userEnrollments,
+        batchData,
         userAttempts,
         savedBookmarks,
         userProgress,
@@ -175,10 +203,20 @@ export function StudentTopicDetailPage() {
         fetchPublishedCollection<Subject>('subjects'),
         fetchPublishedCollection<StudyMaterial>('studyMaterials'),
         fetchPublishedCollection<TestPaper>('tests'),
+        fetchPublishedCollection<Course>('courses'),
+        fetchPublishedCollection<Examination>('examinations'),
+        fetchStudentOwned<Enrollment>('enrollments', firebaseUser.uid),
+        fetchStudentBatchAccessData(firebaseUser.uid),
         fetchStudentOwned<TestAttempt>('testAttempts', firebaseUser.uid),
         fetchStudentOwned<Bookmark>('bookmarks', firebaseUser.uid),
         fetchStudentOwned<LearningProgress>('learningProgress', firebaseUser.uid),
       ]);
+
+      setCourses(allCourses);
+      setExams(allExams);
+      setEnrollments(userEnrollments);
+      setBatches(batchData.batches);
+      setBatchEnrollments(batchData.batchEnrollments);
 
       const foundTopic = allTopics.find((item) => item.id === topicId) ?? null;
       setTopic(foundTopic);
@@ -299,10 +337,96 @@ export function StudentTopicDetailPage() {
     return groupFromRoute?.title || 'Subject';
   }, [groupFromRoute?.title, resolvedSubject]);
 
+  const subjectById = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
+  const batchAccess = useMemo(
+    () =>
+      buildBatchContentAccessSummary(batches, batchEnrollments, {
+        courses,
+        subjects,
+        units: unit ? [unit] : [],
+        chapters: chapter ? [chapter] : [],
+        topics: topic ? [topic] : [],
+        studyMaterials: materials,
+        tests: topicTests,
+      }),
+    [batches, batchEnrollments, courses, subjects, unit, chapter, topic, materials, topicTests]
+  );
+
+  const hasAccess = useMemo(() => {
+    if (!topic) return false;
+    if (courseId) {
+      return (
+        hasActiveCourseAccess(enrollments, courseId) ||
+        batchAccess.courseIds.has(courseId) ||
+        batchAccess.subjectIds.has(topic.subjectId) ||
+        batchAccess.unitIds.has(topic.unitId) ||
+        batchAccess.chapterIds.has(topic.chapterId) ||
+        batchAccess.topicIds.has(topic.id)
+      );
+    }
+    return hasContentAccess(
+      {
+        courseId: topic.courseId,
+        linkedCourseIds: topic.linkedCourseIds,
+        subjectId: topic.subjectId,
+        unitId: topic.unitId,
+        chapterId: topic.chapterId,
+        topicId: topic.id,
+      },
+      enrollments,
+      batchAccess,
+      { subjectById }
+    );
+  }, [topic, courseId, enrollments, batchAccess, subjectById]);
+
+  const unlockTargetCourse = useMemo(() => {
+    if (courseId) return courses.find((c) => c.id === courseId) ?? null;
+    if (!topic) return null;
+    const candidateIds = new Set(getCourseIdsForTopic(topic, subjectById));
+    const candidates = courses.filter((c) => candidateIds.has(c.id));
+    if (candidates.length === 0) return null;
+    return (
+      candidates.find((c) => {
+        const ex = exams.find((e) => e.id === c.examinationId);
+        return resolveEffectiveCoursePricing(c, ex).isFree;
+      }) ?? candidates[0]
+    );
+  }, [courseId, courses, exams, topic, subjectById]);
+
+  const unlockTargetPricing = useMemo(() => {
+    if (!unlockTargetCourse) return null;
+    const ex = exams.find((e) => e.id === unlockTargetCourse.examinationId);
+    return resolveEffectiveCoursePricing(unlockTargetCourse, ex);
+  }, [unlockTargetCourse, exams]);
+
+  const isTargetRevoked = Boolean(
+    unlockTargetCourse &&
+      enrollments.some((e) => e.courseId === unlockTargetCourse.id && e.status === 'revoked')
+  );
+
+  const handleEnrollTargetFree = async () => {
+    if (!unlockTargetCourse || enrollingFree) return;
+    setEnrollingFree(true);
+    setError(null);
+    try {
+      const created = await enrollFreeBatch(unlockTargetCourse.id);
+      setEnrollments((prev) => [
+        ...prev.filter((e) => e.courseId !== unlockTargetCourse.id),
+        created,
+      ]);
+      setNotice(`Enrolled in "${unlockTargetCourse.title}". Topic unlocked.`);
+      setQuestionReload((v) => v + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to enroll in batch.');
+    } finally {
+      setEnrollingFree(false);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     const loadQuestions = async () => {
-      if (!firebaseUser || !topic) {
+      if (!firebaseUser || !topic || !hasAccess) {
         setQuestions([]);
         setQuestionLoading(false);
         return;
@@ -313,10 +437,11 @@ export function StudentTopicDetailPage() {
       setQuestionFilter('all');
       try {
         const token = await firebaseUser.getIdToken();
-        const response = await fetch(
-          `/api/student/questions?topicId=${encodeURIComponent(topic.id)}`,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
+        const qs = new URLSearchParams({ topicId: topic.id });
+        if (courseId) qs.set('courseId', courseId);
+        const response = await fetch(`/api/student/questions?${qs.toString()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.error || 'Topic questions could not be loaded.');
         if (!cancelled) {
@@ -335,7 +460,7 @@ export function StudentTopicDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [firebaseUser?.uid, topic?.id, questionReload]);
+  }, [firebaseUser?.uid, topic?.id, courseId, hasAccess, questionReload]);
 
   useEffect(() => {
     setQuestionFilter('all');
@@ -643,6 +768,18 @@ export function StudentTopicDetailPage() {
           <EmptyState
             title="Topic not found"
             description="This topic may not be published or may no longer be available."
+          />
+        ) : !hasAccess ? (
+          <CourseLockPaywallCard
+            course={unlockTargetCourse}
+            pricing={unlockTargetPricing}
+            isRevoked={isTargetRevoked}
+            enrollingFree={enrollingFree}
+            onEnrollFree={() => void handleEnrollTargetFree()}
+            onBuyNow={() => setShowCheckout(true)}
+            backHref={backHref}
+            backLabel={backLabel}
+            contextDescription={`Study notes, topic practice MCQs, verified PYQs, and timed assessments for "${topic.title}" require enrollment in ${unlockTargetCourse?.title || 'the parent batch'}.`}
           />
         ) : (
           <>
@@ -1175,6 +1312,24 @@ export function StudentTopicDetailPage() {
           </>
         )}
       </div>
+
+      {showCheckout && unlockTargetCourse && unlockTargetPricing && (
+        <CourseCheckoutModal
+          course={{
+            id: unlockTargetCourse.id,
+            title: unlockTargetCourse.title,
+            summary: unlockTargetCourse.summary,
+          }}
+          pricing={unlockTargetPricing}
+          onClose={() => setShowCheckout(false)}
+          onSuccess={() => {
+            setShowCheckout(false);
+            setNotice(`Payment verified! Unlocked "${unlockTargetCourse.title}".`);
+            void loadTopicData();
+            setQuestionReload((v) => v + 1);
+          }}
+        />
+      )}
     </AppShell>
   );
 }

@@ -347,6 +347,18 @@ export function prepareAdminImportRecord(
       const syllabusVerifiedAt = asOptionalTrimmedString(raw.syllabusVerifiedAt, 40);
       const activeSyllabusVersionId = asOptionalTrimmedString(raw.activeSyllabusVersionId, 128);
       const externalSyllabusPdfUrl = asOptionalTrimmedString(raw.externalSyllabusPdfUrl, 1000);
+      const isFree = asOptionalBoolean(raw.isFree);
+      const rawPrice = asFiniteNumber(raw.priceInr);
+      const priceInr =
+        rawPrice !== undefined && rawPrice >= 0 && rawPrice <= 100000
+          ? Math.round(rawPrice)
+          : undefined;
+      const rawDisc = asFiniteNumber(raw.discountedPriceInr);
+      const discountedPriceInr =
+        rawDisc !== undefined && rawDisc >= 0 && rawDisc <= 100000
+          ? Math.round(rawDisc)
+          : undefined;
+      const currency = raw.currency === 'INR' || priceInr !== undefined ? 'INR' : undefined;
 
       return {
         collectionName,
@@ -382,6 +394,10 @@ export function prepareAdminImportRecord(
           ...(syllabusVerifiedAt !== undefined ? { syllabusVerifiedAt } : {}),
           ...(activeSyllabusVersionId !== undefined ? { activeSyllabusVersionId } : {}),
           ...(externalSyllabusPdfUrl !== undefined ? { externalSyllabusPdfUrl } : {}),
+          ...(isFree !== undefined ? { isFree } : {}),
+          ...(priceInr !== undefined ? { priceInr } : {}),
+          ...(discountedPriceInr !== undefined ? { discountedPriceInr } : {}),
+          ...(currency !== undefined ? { currency } : {}),
           isPublished: asBoolean(raw.isPublished, false),
           sortOrder: clampSortOrder(raw.sortOrder),
           createdBy,

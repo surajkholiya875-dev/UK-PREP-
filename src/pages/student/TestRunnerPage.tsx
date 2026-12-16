@@ -1,13 +1,37 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Clock } from 'lucide-react';
+import { CourseCheckoutModal, CourseLockPaywallCard } from '../../components/student/CourseCheckoutModal';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { TestReviewSection } from '../../components/ui/TestReviewSection';
 import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
-import { fetchPublishedCollection } from '../../services/firestoreService';
-import { TestAttemptReviewItem, TestPaper } from '../../types/academic';
+import {
+  buildBatchContentAccessSummary,
+  hasContentAccess,
+} from '../../lib/batchAccess';
+import {
+  getCourseIdsForTest,
+  resolveEffectiveCoursePricing,
+} from '../../lib/coursePricing';
+import {
+  enrollFreeBatch,
+  fetchPublishedCollection,
+  fetchStudentBatchAccessData,
+  fetchStudentOwned,
+} from '../../services/firestoreService';
+import {
+  Batch,
+  BatchEnrollment,
+  Course,
+  Enrollment,
+  Examination,
+  Subject,
+  TestAttemptReviewItem,
+  TestPaper,
+  Topic,
+} from '../../types/academic';
 
 type SafeQuestion = { id: string; stem: string; options: string[] };
 
@@ -16,7 +40,17 @@ export function TestRunnerPage() {
   const { firebaseUser } = useAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [test, setTest] = useState<TestPaper | null>(null);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [exams, setExams] = useState<Examination[]>([]);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [batchEnrollments, setBatchEnrollments] = useState<BatchEnrollment[]>([]);
+  const [enrollingFree, setEnrollingFree] = useState(false);
+  const [showCheckout, setShowCheckout] = useState(false);
   const [questions, setQuestions] = useState<SafeQuestion[]>([]);
   const [attemptId, setAttemptId] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});
@@ -33,19 +67,117 @@ export function TestRunnerPage() {
     review: TestAttemptReviewItem[];
   } | null>(null);
 
+  const loadRunnerData = async () => {
+    if (!testId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const [tests, crs, exms, subjs, tpcs, enrs, batchData] = await Promise.all([
+        fetchPublishedCollection<TestPaper>('tests'),
+        fetchPublishedCollection<Course>('courses'),
+        fetchPublishedCollection<Examination>('examinations'),
+        fetchPublishedCollection<Subject>('subjects'),
+        fetchPublishedCollection<Topic>('topics'),
+        firebaseUser
+          ? fetchStudentOwned<Enrollment>('enrollments', firebaseUser.uid)
+          : Promise.resolve<Enrollment[]>([]),
+        firebaseUser
+          ? fetchStudentBatchAccessData(firebaseUser.uid)
+          : Promise.resolve({ batches: [] as Batch[], batchEnrollments: [] as BatchEnrollment[] }),
+      ]);
+      setTest(tests.find((item) => item.id === testId) ?? null);
+      setCourses(crs);
+      setExams(exms);
+      setSubjects(subjs);
+      setTopics(tpcs);
+      setEnrollments(enrs);
+      setBatches(batchData.batches);
+      setBatchEnrollments(batchData.batchEnrollments);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load test paper.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    let active = true;
-    const init = async () => {
-      if (!testId) { setLoading(false); return; }
-      try {
-        const tests = await fetchPublishedCollection<TestPaper>('tests');
-        if (active) setTest(tests.find((item) => item.id === testId) ?? null);
-      } catch (err) { if (active) setError(err instanceof Error ? err.message : 'Unable to load test paper.'); }
-      finally { if (active) setLoading(false); }
-    };
-    void init();
-    return () => { active = false; };
-  }, [testId]);
+    void loadRunnerData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [testId, firebaseUser?.uid]);
+
+  const subjectById = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
+  const topicById = useMemo(() => new Map(topics.map((t) => [t.id, t])), [topics]);
+  const batchAccess = useMemo(
+    () =>
+      buildBatchContentAccessSummary(batches, batchEnrollments, {
+        courses,
+        subjects,
+        topics,
+        tests: test ? [test] : [],
+      }),
+    [batches, batchEnrollments, courses, subjects, topics, test]
+  );
+
+  const hasAccess = useMemo(() => {
+    if (!test) return false;
+    return hasContentAccess(
+      {
+        courseId: test.courseId,
+        linkedCourseIds: test.linkedCourseIds,
+        subjectId: test.subjectId,
+        topicId: test.topicId,
+        testId: test.id,
+      },
+      enrollments,
+      batchAccess,
+      { subjectById, topicById }
+    );
+  }, [test, enrollments, batchAccess, subjectById, topicById]);
+
+  const unlockTargetCourse = useMemo(() => {
+    if (!test) return null;
+    const candidateIds = new Set(getCourseIdsForTest(test, subjectById, topicById));
+    const candidates = courses.filter((c) => candidateIds.has(c.id));
+    if (candidates.length === 0) return null;
+    return (
+      candidates.find((c) => {
+        const ex = exams.find((e) => e.id === c.examinationId);
+        return resolveEffectiveCoursePricing(c, ex).isFree;
+      }) ?? candidates[0]
+    );
+  }, [test, courses, exams, subjectById, topicById]);
+
+  const unlockTargetPricing = useMemo(() => {
+    if (!unlockTargetCourse) return null;
+    const ex = exams.find((e) => e.id === unlockTargetCourse.examinationId);
+    return resolveEffectiveCoursePricing(unlockTargetCourse, ex);
+  }, [unlockTargetCourse, exams]);
+
+  const isTargetRevoked = Boolean(
+    unlockTargetCourse &&
+      enrollments.some((e) => e.courseId === unlockTargetCourse.id && e.status === 'revoked')
+  );
+
+  const handleEnrollTargetFree = async () => {
+    if (!unlockTargetCourse || enrollingFree) return;
+    setEnrollingFree(true);
+    setError(null);
+    try {
+      const created = await enrollFreeBatch(unlockTargetCourse.id);
+      setEnrollments((prev) => [
+        ...prev.filter((e) => e.courseId !== unlockTargetCourse.id),
+        created,
+      ]);
+      setNotice(`Enrolled in "${unlockTargetCourse.title}". You can begin your test now.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to enroll in batch.');
+    } finally {
+      setEnrollingFree(false);
+    }
+  };
 
   const authenticatedRequest = async (url: string, body?: unknown) => {
     if (!firebaseUser) throw new Error('Please sign in again to continue.');
@@ -124,12 +256,25 @@ export function TestRunnerPage() {
         </Link>
       }
     >
+      {notice && <SuccessBanner message={notice} />}
       {loading ? (
         <LoadingState label="Preparing examination paper..." />
       ) : error && !test ? (
         <ErrorState message={error} />
       ) : !test ? (
         <EmptyState title="Test paper not found" description="This test may be unpublished or removed." />
+      ) : !hasAccess ? (
+        <CourseLockPaywallCard
+          course={unlockTargetCourse}
+          pricing={unlockTargetPricing}
+          isRevoked={isTargetRevoked}
+          enrollingFree={enrollingFree}
+          onEnrollFree={() => void handleEnrollTargetFree()}
+          onBuyNow={() => setShowCheckout(true)}
+          backHref="/student/tests"
+          backLabel="Back to All Tests"
+          contextDescription={`Timed examination "${test.title}" belongs to ${unlockTargetCourse?.title || 'a paid batch'}. Complete enrollment or purchase to start this test.`}
+        />
       ) : submittedResult ? (
         <div className="space-y-6">
           <SuccessBanner
@@ -252,6 +397,23 @@ export function TestRunnerPage() {
             ))}
           </div>
         </div>
+      )}
+
+      {showCheckout && unlockTargetCourse && unlockTargetPricing && (
+        <CourseCheckoutModal
+          course={{
+            id: unlockTargetCourse.id,
+            title: unlockTargetCourse.title,
+            summary: unlockTargetCourse.summary,
+          }}
+          pricing={unlockTargetPricing}
+          onClose={() => setShowCheckout(false)}
+          onSuccess={() => {
+            setShowCheckout(false);
+            setNotice(`Payment verified! Access unlocked for "${unlockTargetCourse.title}".`);
+            void loadRunnerData();
+          }}
+        />
       )}
     </AppShell>
   );

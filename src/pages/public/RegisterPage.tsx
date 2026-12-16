@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Shield } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { BrandMark } from '../../components/ui/BrandMark';
@@ -18,6 +18,12 @@ export function RegisterPage() {
     clearAuthError,
   } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const rawRedirect = searchParams.get('redirect') || '';
+  const safeRedirect =
+    rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && !rawRedirect.startsWith('/\\')
+      ? rawRedirect
+      : '/student/dashboard';
 
   const [form, setForm] = useState({
     fullName: '',
@@ -44,10 +50,10 @@ export function RegisterPage() {
       } else if (isAdmin) {
         navigate('/admin/overview', { replace: true });
       } else {
-        navigate('/student/dashboard', { replace: true });
+        navigate(safeRedirect, { replace: true });
       }
     }
-  }, [firebaseUser, isAdmin, needsEmailVerification, navigate]);
+  }, [firebaseUser, isAdmin, needsEmailVerification, navigate, safeRedirect]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -300,7 +306,10 @@ export function RegisterPage() {
 
           <p className="mt-6 pt-5 border-t border-edge text-center text-xs text-ink-muted">
             Already registered?{' '}
-            <Link to="/login" className="font-semibold text-accent-text hover:text-accent-hover hover:underline">
+            <Link
+              to={rawRedirect ? `/login?redirect=${encodeURIComponent(safeRedirect)}` : '/login'}
+              className="font-semibold text-accent-text hover:text-accent-hover hover:underline"
+            >
               Sign in here
             </Link>
           </p>

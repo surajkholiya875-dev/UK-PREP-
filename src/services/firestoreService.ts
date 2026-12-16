@@ -24,6 +24,9 @@ import {
 import {
   Announcement,
   BLUEPRINT_LIMITS,
+  Batch,
+  BatchEnrollment,
+  BatchStatus,
   Bookmark,
   Chapter,
   Course,
@@ -32,6 +35,7 @@ import {
   Enrollment,
   Examination,
   LearningProgress,
+  PaymentOrder,
   PlatformSettings,
   Question,
   StudyMaterial,
@@ -43,6 +47,8 @@ import {
   UserPrivateInfo,
   UserProfile,
 } from '../types/academic';
+import type { BatchInputPayload } from '../lib/batchAccess';
+import type { CoursePricingResolution } from '../lib/coursePricing';
 
 export function generateSafeId(prefix: string): string {
   const random = Math.random().toString(36).slice(2, 8);
@@ -240,29 +246,269 @@ export async function fetchStudentOwned<T>(collectionName: string, userId: strin
   }
 }
 
-export async function enrollInCourse(
-  userId: string,
-  courseId: string,
-  examinationId: string
-): Promise<Enrollment> {
-  const id = `${userId}_${courseId}`.slice(0, BLUEPRINT_LIMITS.MAX_ID_LENGTH);
-  const path = `enrollments/${id}`;
-  try {
-    const payload = {
-      id,
-      userId,
-      courseId,
-      examinationId,
-      status: 'active' as const,
-      enrolledAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    await setDoc(doc(db, 'enrollments', id), payload);
-    const created = await getDoc(doc(db, 'enrollments', id));
-    return created.data() as Enrollment;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+async function authorizedApiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Your session has expired. Please sign in again.');
   }
+  const token = await user.getIdToken();
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status}).`);
+  }
+  return data;
+}
+
+export async function enrollFreeBatch(courseId: string): Promise<Enrollment> {
+  const result = await authorizedApiFetch<{
+    enrolled: boolean;
+    enrollmentId: string;
+    courseId: string;
+  }>('/api/student/enroll/free', {
+    method: 'POST',
+    body: JSON.stringify({ courseId }),
+  });
+  const snap = await getDoc(doc(db, 'enrollments', result.enrollmentId));
+  if (snap.exists()) {
+    return { ...(snap.data() as Enrollment), id: snap.id };
+  }
+  return {
+    id: result.enrollmentId,
+    userId: auth.currentUser?.uid || '',
+    courseId: result.courseId,
+    examinationId: '',
+    status: 'active',
+    paymentStatus: 'free',
+    accessSource: 'free_batch',
+    amountPaidInr: 0,
+    enrolledAt: null,
+    updatedAt: null,
+  };
+}
+
+export async function enrollInCourse(
+  _userId: string,
+  courseId: string,
+  _examinationId: string
+): Promise<Enrollment> {
+  return enrollFreeBatch(courseId);
+}
+
+export interface CreatePaymentOrderResponse {
+  order: {
+    id: string;
+    courseId: string;
+    courseTitle: string;
+    amountInr: number;
+    amountPaise: number;
+    currency: 'INR';
+    provider: 'razorpay' | 'ukprep_checkout';
+    razorpayOrderId?: string;
+    status: 'created';
+    expiresAtMs: number;
+  };
+  checkoutConfig:
+    | {
+        provider: 'razorpay';
+        keyId: string;
+        razorpayOrderId: string;
+        amountPaise: number;
+        currency: 'INR';
+        prefill: { name: string; email: string };
+      }
+    | {
+        provider: 'ukprep_checkout';
+        verificationToken: string;
+        amountPaise: number;
+        amountInr: number;
+        currency: 'INR';
+      };
+}
+
+export async function createCoursePaymentOrder(
+  courseId: string
+): Promise<CreatePaymentOrderResponse> {
+  return authorizedApiFetch<CreatePaymentOrderResponse>('/api/student/payments/create-order', {
+    method: 'POST',
+    body: JSON.stringify({ courseId }),
+  });
+}
+
+export interface VerifyCoursePaymentPayload {
+  orderId: string;
+  razorpay_order_id?: string;
+  razorpay_payment_id?: string;
+  razorpay_signature?: string;
+  verificationToken?: string;
+  paymentMethod?: 'upi' | 'card' | 'netbanking';
+  payerReference?: string;
+}
+
+export async function verifyCoursePayment(payload: VerifyCoursePaymentPayload): Promise<{
+  verified: boolean;
+  orderId: string;
+  enrollmentId: string;
+  courseId: string;
+  amountPaidInr?: number;
+}> {
+  return authorizedApiFetch('/api/student/payments/verify', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function markPaymentOrderFailed(orderId: string, reason?: string): Promise<void> {
+  await authorizedApiFetch('/api/student/payments/mark-failed', {
+    method: 'POST',
+    body: JSON.stringify({ orderId, reason }),
+  });
+}
+
+export interface PublicCourseSummary {
+  id: string;
+  examinationId: string;
+  title: string;
+  slug: string;
+  summary: string;
+  level: Course['level'];
+  language: Course['language'];
+  catalogueCategory?: Course['catalogueCategory'];
+  authorityName: string;
+  department: string;
+  qualificationLevel?: Course['qualificationLevel'];
+  examMode?: Course['examMode'];
+  status: string;
+  verificationStatus?: Course['verificationStatus'];
+  sortOrder: number;
+  isPrimaryUkpcs: boolean;
+  pricing: CoursePricingResolution;
+}
+
+export interface PublicCourseOverviewResponse {
+  course: {
+    id: string;
+    examinationId: string;
+    title: string;
+    slug: string;
+    summary: string;
+    level: Course['level'];
+    language: Course['language'];
+    catalogueCategory?: Course['catalogueCategory'];
+    authorityName: string;
+    department: string;
+    qualificationLevel?: Course['qualificationLevel'];
+    examMode?: Course['examMode'];
+    eligibilityDetails?: string;
+    ageLimitSummary?: string;
+    selectionProcessSummary?: string;
+    examPatternSummary?: string;
+    physicalMedicalStandards?: string;
+    teachingQualificationNote?: string;
+    syllabusNotificationNo?: string;
+    syllabusYear?: string;
+    syllabusSourceUrl?: string;
+    verificationStatus?: Course['verificationStatus'];
+    status: string;
+    isPrimaryUkpcs: boolean;
+  };
+  examination: {
+    id: string;
+    title: string;
+    code: string;
+    category: Examination['category'];
+    officialPortalUrl: string;
+  } | null;
+  pricing: CoursePricingResolution;
+  subjects: Array<{
+    id: string;
+    title: string;
+    scope: Subject['scope'];
+    description: string;
+    sortOrder: number;
+  }>;
+  syllabusSummary: {
+    id: string;
+    versionLabel?: string;
+    examPatternSummary?: string;
+    selectionProcessSummary?: string;
+  } | null;
+}
+
+export async function fetchPublicCoursesList(): Promise<{ courses: PublicCourseSummary[] }> {
+  const res = await fetch('/api/public/courses');
+  const data = (await res.json().catch(() => ({}))) as {
+    courses?: PublicCourseSummary[];
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error || 'Unable to load courses.');
+  return { courses: Array.isArray(data.courses) ? data.courses : [] };
+}
+
+export async function fetchPublicCourseOverview(
+  courseId: string
+): Promise<PublicCourseOverviewResponse> {
+  const res = await fetch(`/api/public/courses/${encodeURIComponent(courseId)}`);
+  const data = (await res.json().catch(() => ({}))) as PublicCourseOverviewResponse & {
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error || 'Course preview could not be loaded.');
+  return data;
+}
+
+export async function fetchAdminEnrollmentsSummary(): Promise<{
+  enrollments: Enrollment[];
+  paymentOrders: PaymentOrder[];
+  enrollmentCountsByCourse: Record<string, number>;
+}> {
+  return authorizedApiFetch('/api/admin/enrollments');
+}
+
+export async function adminManualEnrollStudent(payload: {
+  userId: string;
+  courseId: string;
+  paymentStatus: 'manual_admin' | 'paid' | 'free';
+  amountPaidInr?: number;
+  notes?: string;
+}): Promise<{ enrolled: boolean; enrollmentId: string }> {
+  return authorizedApiFetch('/api/admin/enrollments/manual', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminRevokeStudentEnrollment(payload: {
+  enrollmentId?: string;
+  userId?: string;
+  courseId?: string;
+  notes?: string;
+}): Promise<{ revoked: boolean; enrollmentId: string }> {
+  return authorizedApiFetch('/api/admin/enrollments/revoke', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminRestoreStudentEnrollment(
+  enrollmentId: string
+): Promise<{ restored: boolean; enrollmentId: string }> {
+  return authorizedApiFetch('/api/admin/enrollments/restore', {
+    method: 'POST',
+    body: JSON.stringify({ enrollmentId }),
+  });
+}
+
+export async function adminApplyDefaultCoursePricing(): Promise<{ updatedCount: number }> {
+  return authorizedApiFetch('/api/admin/courses/apply-default-pricing', {
+    method: 'POST',
+  });
 }
 
 export async function toggleBookmark(
@@ -711,4 +957,373 @@ export type AcademicCollectionsBundle = {
   currentAffairs: CurrentAffairsEntry[];
   users?: UserProfile[];
   testAttempts?: TestAttempt[];
+  batches?: Batch[];
+  batchEnrollments?: BatchEnrollment[];
 };
+
+// ---------------------------------------------------------------------------
+// Batch Management & Batch Enrollment Helpers
+// ---------------------------------------------------------------------------
+
+export interface PublicBatchSummary {
+  id: string;
+  name: string;
+  examinationId: string;
+  courseId: string;
+  sessionYear: string;
+  description: string;
+  startDate: string;
+  endDate: string;
+  status: BatchStatus;
+  isPublished: boolean;
+  assignedCourseIds: string[];
+  assignedSubjectIds: string[];
+  assignedUnitIds: string[];
+  assignedChapterIds: string[];
+  assignedTopicIds: string[];
+  assignedMaterialIds: string[];
+  assignedQuestionIds: string[];
+  assignedTestIds: string[];
+}
+
+export interface PublicBatchOverviewResponse {
+  batch: PublicBatchSummary;
+  examination: {
+    id: string;
+    title: string;
+    code: string;
+    category: Examination['category'];
+  } | null;
+  parentCourse: {
+    id: string;
+    title: string;
+    slug: string;
+    summary?: string;
+  } | null;
+  includedCourses: Array<{
+    id: string;
+    title: string;
+    slug: string;
+    level: Course['level'];
+    language: Course['language'];
+  }>;
+  includedSubjects: Array<{
+    id: string;
+    title: string;
+    scope: Subject['scope'];
+    description?: string;
+    sortOrder: number;
+  }>;
+  resourceCounts: {
+    courses: number;
+    subjects: number;
+    units: number;
+    chapters: number;
+    topics: number;
+    studyMaterials: number;
+    mcqs: number;
+    verifiedPyqs: number;
+    tests: number;
+  };
+  topics: Array<{ id: string; title: string; subjectId: string; chapterId: string }>;
+  studyMaterials: Array<{
+    id: string;
+    title: string;
+    materialType: StudyMaterial['materialType'];
+    topicId: string;
+    subjectId: string;
+    estimatedMinutes: number;
+  }>;
+  tests: Array<{
+    id: string;
+    title: string;
+    testType: TestPaper['testType'];
+    durationMinutes: number;
+    totalMarks: number;
+    questionCount: number;
+  }>;
+  mcqs: Array<{
+    id: string;
+    stem: string;
+    difficulty: Question['difficulty'];
+    subjectId: string;
+    topicId: string;
+  }>;
+  verifiedPyqs: Array<{
+    id: string;
+    stem: string;
+    examName?: string;
+    examYear?: number;
+    paperName?: string;
+    subjectId: string;
+    topicId: string;
+  }>;
+  partialOverview?: boolean;
+}
+
+export async function fetchPublishedBatchesFromFirestore(): Promise<Batch[]> {
+  try {
+    const q = query(collection(db, 'batches'), where('status', '==', 'published'));
+    const snap = await getDocs(q);
+    return mapSnapshotDocs<Batch>(snap.docs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'batches');
+  }
+}
+
+export async function fetchBatchDocFromFirestore(batchId: string): Promise<Batch | null> {
+  const path = `batches/${batchId}`;
+  try {
+    const snap = await getDoc(doc(db, 'batches', batchId));
+    if (!snap.exists()) return null;
+    return { ...(snap.data() as Batch), id: snap.id };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export function subscribePublishedBatches(
+  onData: (items: Batch[]) => void,
+  onError?: (error: Error) => void
+): () => void {
+  const q = query(collection(db, 'batches'), where('status', '==', 'published'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(mapSnapshotDocs<Batch>(snap.docs));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, 'batches');
+      } catch (wrapped) {
+        if (onError) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    }
+  );
+}
+
+export async function fetchPublicBatchesList(): Promise<{
+  batches: PublicBatchSummary[];
+  fallbackRequired?: boolean;
+}> {
+  const res = await fetch('/api/public/batches');
+  const data = (await res.json().catch(() => ({}))) as {
+    batches?: PublicBatchSummary[];
+    fallbackRequired?: boolean;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error || 'Unable to load batches.');
+  return {
+    batches: Array.isArray(data.batches) ? data.batches : [],
+    fallbackRequired: Boolean(data.fallbackRequired),
+  };
+}
+
+export async function fetchPublicBatchOverview(
+  batchId: string
+): Promise<PublicBatchOverviewResponse> {
+  const headers: Record<string, string> = {};
+  if (auth.currentUser) {
+    try {
+      const token = await auth.currentUser.getIdToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } catch {
+      // Proceed as unauthenticated preview if token retrieval fails
+    }
+  }
+  const res = await fetch(`/api/public/batches/${encodeURIComponent(batchId)}`, { headers });
+  const data = (await res.json().catch(() => ({}))) as PublicBatchOverviewResponse & {
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error || 'Batch details could not be loaded.');
+  return data;
+}
+
+export async function enrollInBatch(batchId: string): Promise<{
+  enrolled: boolean;
+  alreadyEnrolled?: boolean;
+  enrollmentId: string;
+  batchId: string;
+  enrollment?: BatchEnrollment;
+}> {
+  return authorizedApiFetch(`/api/student/batches/${encodeURIComponent(batchId)}/enroll`, {
+    method: 'POST',
+  });
+}
+
+export async function fetchStudentBatchContent(batchId: string): Promise<PublicBatchOverviewResponse> {
+  return authorizedApiFetch(`/api/student/batches/${encodeURIComponent(batchId)}/content`);
+}
+
+export async function saveBatchByAdmin(params: {
+  id: string;
+  payload: Omit<BatchInputPayload, 'id'> & { isPublished: boolean };
+  adminUid: string;
+  isEdit: boolean;
+}): Promise<void> {
+  const cleanPayload = stripUndefinedFields({
+    id: params.id,
+    name: clampString(params.payload.name, 160),
+    examinationId: params.payload.examinationId,
+    courseId: params.payload.courseId,
+    sessionYear: clampString(params.payload.sessionYear, 20),
+    description: clampString(params.payload.description || '', 3000),
+    startDate: clampString(params.payload.startDate || '', 20),
+    endDate: clampString(params.payload.endDate || '', 20),
+    status: params.payload.status,
+    isPublished: params.payload.status === 'published',
+    assignedCourseIds: params.payload.assignedCourseIds,
+    assignedSubjectIds: params.payload.assignedSubjectIds,
+    assignedUnitIds: params.payload.assignedUnitIds,
+    assignedChapterIds: params.payload.assignedChapterIds,
+    assignedTopicIds: params.payload.assignedTopicIds,
+    assignedMaterialIds: params.payload.assignedMaterialIds,
+    assignedQuestionIds: params.payload.assignedQuestionIds,
+    assignedTestIds: params.payload.assignedTestIds,
+    createdBy: params.adminUid,
+  });
+
+  await upsertAdminEntity<Batch>(
+    'batches',
+    params.id,
+    cleanPayload as Omit<Batch, 'createdAt' | 'updatedAt'>,
+    params.isEdit
+  );
+}
+
+export async function updateBatchStatusByAdmin(
+  batchId: string,
+  status: BatchStatus
+): Promise<void> {
+  const path = `batches/${batchId}`;
+  try {
+    await updateDoc(doc(db, 'batches', batchId), {
+      status,
+      isPublished: status === 'published',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function grantBatchAccessByAdmin(params: {
+  userId: string;
+  batch: Pick<Batch, 'id' | 'examinationId' | 'courseId'>;
+  adminUid: string;
+  notes?: string;
+}): Promise<string> {
+  const enrollmentId = `${params.userId}_${params.batch.id}`.slice(0, BLUEPRINT_LIMITS.MAX_ID_LENGTH);
+  const path = `batchEnrollments/${enrollmentId}`;
+  try {
+    const ref = doc(db, 'batchEnrollments', enrollmentId);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        status: 'active',
+        accessSource: 'admin_manual',
+        grantedByAdminUid: params.adminUid,
+        notes: clampString(params.notes || '', 500),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: enrollmentId,
+        userId: params.userId,
+        batchId: params.batch.id,
+        examinationId: params.batch.examinationId,
+        courseId: params.batch.courseId,
+        status: 'active',
+        accessSource: 'admin_manual',
+        grantedByAdminUid: params.adminUid,
+        notes: clampString(params.notes || '', 500),
+        enrolledAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return enrollmentId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function revokeBatchAccessByAdmin(params: {
+  enrollmentId: string;
+  adminUid: string;
+  notes?: string;
+}): Promise<void> {
+  const path = `batchEnrollments/${params.enrollmentId}`;
+  try {
+    await updateDoc(doc(db, 'batchEnrollments', params.enrollmentId), {
+      status: 'revoked',
+      revokedAt: serverTimestamp(),
+      revokedByAdminUid: params.adminUid,
+      notes: clampString(params.notes || '', 500),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function restoreBatchAccessByAdmin(params: {
+  enrollmentId: string;
+  adminUid: string;
+  notes?: string;
+}): Promise<void> {
+  const path = `batchEnrollments/${params.enrollmentId}`;
+  try {
+    await updateDoc(doc(db, 'batchEnrollments', params.enrollmentId), {
+      status: 'active',
+      grantedByAdminUid: params.adminUid,
+      notes: clampString(params.notes || '', 500),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchStudentBatchAccessData(uid?: string | null): Promise<{
+  batchEnrollments: BatchEnrollment[];
+  batches: Batch[];
+}> {
+  const [batchEnrollments, publishedBatches] = await Promise.all([
+    uid
+      ? fetchStudentOwned<BatchEnrollment>('batchEnrollments', uid).catch(() => [] as BatchEnrollment[])
+      : Promise.resolve([] as BatchEnrollment[]),
+    fetchPublishedBatchesFromFirestore().catch(() => [] as Batch[]),
+  ]);
+
+  const byId = new Map<string, Batch>();
+  for (const batch of publishedBatches) {
+    byId.set(batch.id, batch);
+  }
+
+  const missingActiveBatchIds = Array.from(
+    new Set(
+      batchEnrollments
+        .filter((e) => e.status === 'active' && e.batchId && !byId.has(e.batchId))
+        .map((e) => e.batchId)
+    )
+  );
+
+  if (missingActiveBatchIds.length > 0) {
+    const extraDocs = await Promise.all(
+      missingActiveBatchIds.map((bid) => fetchBatchDocFromFirestore(bid).catch(() => null))
+    );
+    for (const batchDoc of extraDocs) {
+      if (batchDoc) {
+        byId.set(batchDoc.id, batchDoc);
+      }
+    }
+  }
+
+  return {
+    batchEnrollments,
+    batches: Array.from(byId.values()),
+  };
+}
+

@@ -5,25 +5,32 @@ import {
   Check,
   ChevronRight,
   ExternalLink,
+  Lock,
 } from 'lucide-react';
+import { CourseCheckoutModal } from '../../components/student/CourseCheckoutModal';
 import { SubjectCardsSection } from '../../components/student/SubjectCardsSection';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '../../components/ui/StateBlocks';
 import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
+import { buildBatchContentAccessSummary } from '../../lib/batchAccess';
+import { formatInr, resolveEffectiveCoursePricing } from '../../lib/coursePricing';
 import {
   inferCourseCatalogueMetadata,
   isPrimaryUkpcsCourse,
   resolveCourseSyllabusStages,
 } from '../../lib/govtJobsCatalogSync';
-import { safeSortOrder } from '../../lib/syllabusHierarchy';
+import { buildCanonicalSubjectGroups, safeSortOrder } from '../../lib/syllabusHierarchy';
 import {
-  enrollInCourse,
+  enrollFreeBatch,
   fetchPublishedCollection,
+  fetchStudentBatchAccessData,
   fetchStudentOwned,
   subscribePublishedCollection,
 } from '../../services/firestoreService';
 import {
+  Batch,
+  BatchEnrollment,
   Chapter,
   Course,
   CourseSyllabusVersion,
@@ -93,6 +100,11 @@ export function CourseDetailPage() {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [isEnrolled, setIsEnrolled] = useState(false);
+  const [isRevoked, setIsRevoked] = useState(false);
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [batchEnrollments, setBatchEnrollments] = useState<BatchEnrollment[]>([]);
+  const [enrollingFree, setEnrollingFree] = useState(false);
+  const [showCheckout, setShowCheckout] = useState(false);
   const [completedTopicIds, setCompletedTopicIds] = useState<Set<string>>(new Set());
 
   const loadDetail = async () => {
@@ -100,7 +112,7 @@ export function CourseDetailPage() {
     setLoading(true);
     setError(null);
     try {
-      const [crs, exms, syls, subjs, unts, chaps, tpcs, enrs, prog] =
+      const [crs, exms, syls, subjs, unts, chaps, tpcs, enrs, batchData, prog] =
         await Promise.all([
           fetchPublishedCollection<Course>('courses'),
           fetchPublishedCollection<Examination>('examinations'),
@@ -110,6 +122,7 @@ export function CourseDetailPage() {
           fetchPublishedCollection<Chapter>('chapters'),
           fetchPublishedCollection<Topic>('topics'),
           fetchStudentOwned<Enrollment>('enrollments', firebaseUser.uid),
+          fetchStudentBatchAccessData(firebaseUser.uid),
           fetchStudentOwned<LearningProgress>('learningProgress', firebaseUser.uid),
         ]);
 
@@ -121,6 +134,9 @@ export function CourseDetailPage() {
       setChapters([...chaps].sort((a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder)));
       setTopics([...tpcs].sort((a, b) => safeSortOrder(a.sortOrder) - safeSortOrder(b.sortOrder)));
       setIsEnrolled(enrs.some((e) => e.courseId === courseId && e.status === 'active'));
+      setIsRevoked(enrs.some((e) => e.courseId === courseId && e.status === 'revoked'));
+      setBatches(batchData.batches);
+      setBatchEnrollments(batchData.batchEnrollments);
       setCompletedTopicIds(
         new Set(prog.filter((p) => p.completionStatus === 'completed').map((p) => p.topicId))
       );
@@ -184,6 +200,11 @@ export function CourseDetailPage() {
     [course, exam]
   );
 
+  const pricing = useMemo(
+    () => (course ? resolveEffectiveCoursePricing(course, exam ?? undefined) : null),
+    [course, exam]
+  );
+
   const primaryUkpcs = useMemo(
     () => (course ? isPrimaryUkpcsCourse(course, exam ?? undefined) : false),
     [course, exam]
@@ -218,14 +239,51 @@ export function CourseDetailPage() {
     return resolveCourseSyllabusStages(course, activeSyllabus, effectiveVerificationStatus);
   }, [course, primaryUkpcs, activeSyllabus, effectiveVerificationStatus]);
 
-  const handleEnroll = async () => {
-    if (!firebaseUser || !course) return;
+  const batchAccess = useMemo(
+    () =>
+      buildBatchContentAccessSummary(batches, batchEnrollments, {
+        courses,
+        subjects,
+        units,
+        chapters,
+        topics,
+      }),
+    [batches, batchEnrollments, courses, subjects, units, chapters, topics]
+  );
+
+  const hasBatchCourseAccess = Boolean(course && batchAccess.courseIds.has(course.id));
+  const hasEffectiveCourseAccess = isEnrolled || hasBatchCourseAccess;
+
+  const lockedSubjectKeys = useMemo(() => {
+    if (hasEffectiveCourseAccess || !course) return undefined;
+    const groups = buildCanonicalSubjectGroups(subjects, { courseId: course.id });
+    const locked = new Set<string>();
+    for (const group of groups) {
+      const unlockedByBatch = group.memberSubjects.some(
+        (subj) =>
+          batchAccess.subjectIds.has(subj.id) ||
+          topics.some((t) => t.subjectId === subj.id && batchAccess.topicIds.has(t.id))
+      );
+      if (!unlockedByBatch) {
+        locked.add(group.routeKey);
+      }
+    }
+    return locked;
+  }, [hasEffectiveCourseAccess, course, subjects, batchAccess, topics]);
+
+  const handleEnrollFree = async () => {
+    if (!firebaseUser || !course || enrollingFree) return;
+    setEnrollingFree(true);
+    setError(null);
+    setSuccessMsg(null);
     try {
-      await enrollInCourse(firebaseUser.uid, course.id, course.examinationId);
+      await enrollFreeBatch(course.id);
       setIsEnrolled(true);
-      setSuccessMsg('Enrolled in course successfully.');
+      setSuccessMsg(`Enrolled in "${course.title}" successfully.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not enroll.');
+    } finally {
+      setEnrollingFree(false);
     }
   };
 
@@ -287,24 +345,50 @@ export function CourseDetailPage() {
               )}
             </div>
 
-            <div className="shrink-0 flex items-center gap-2">
-              {completedTopicIds.size > 0 && (
+            <div className="shrink-0 flex flex-wrap items-center gap-2.5">
+              {pricing && !hasEffectiveCourseAccess && (
+                <div className="flex items-baseline gap-1.5 px-2.5 py-1 rounded-lg border border-edge bg-field text-xs">
+                  <span className={`font-mono font-bold ${pricing.isFree ? 'text-emerald-400' : 'text-amber-400'}`}>
+                    {pricing.isFree ? 'FREE' : formatInr(pricing.payableInr)}
+                  </span>
+                  {pricing.hasDiscount && (
+                    <span className="font-mono text-[11px] line-through text-ink-faint">
+                      {formatInr(pricing.priceInr)}
+                    </span>
+                  )}
+                </div>
+              )}
+              {completedTopicIds.size > 0 && hasEffectiveCourseAccess && (
                 <span className="hidden md:inline text-xs font-mono text-ink-faint tabular-nums">
                   {completedTopicIds.size} topics completed overall
                 </span>
               )}
-              {isEnrolled ? (
+              {hasEffectiveCourseAccess ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
                   <Check className="w-3.5 h-3.5" />
-                  <span>Enrolled</span>
+                  <span>{isEnrolled ? 'Enrolled' : 'Batch Access Active'}</span>
                 </span>
+              ) : isRevoked ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-lg bg-red-500/10 text-red-400 border border-red-500/40">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Access Revoked</span>
+                </span>
+              ) : pricing?.isFree ? (
+                <button
+                  type="button"
+                  disabled={enrollingFree}
+                  onClick={() => void handleEnrollFree()}
+                  className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-60 transition-colors whitespace-nowrap"
+                >
+                  {enrollingFree ? 'Enrolling...' : 'Enroll Free'}
+                </button>
               ) : (
                 <button
                   type="button"
-                  onClick={() => void handleEnroll()}
+                  onClick={() => setShowCheckout(true)}
                   className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-accent text-accent-ink hover:bg-accent-hover transition-colors whitespace-nowrap"
                 >
-                  Enroll in Course
+                  Buy Now · {pricing ? formatInr(pricing.payableInr) : ''}
                 </button>
               )}
             </div>
@@ -485,6 +569,41 @@ export function CourseDetailPage() {
           )}
 
           {/* 4. Subjects */}
+          {!hasEffectiveCourseAccess && (
+            <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-ink">
+                <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  {isRevoked
+                    ? 'Your enrollment access for this batch was revoked by an administrator.'
+                    : pricing?.isFree
+                      ? 'Enroll free in UKPCS Batch 1 to unlock study notes, topic MCQs, PYQs, and assessments.'
+                      : `Purchase this batch (${pricing ? formatInr(pricing.payableInr) : ''}) or join a cohort batch to unlock subject study materials, practice MCQs, and mock tests.`}
+                </span>
+              </div>
+              {!isRevoked && pricing && (
+                <button
+                  type="button"
+                  disabled={enrollingFree}
+                  onClick={() => {
+                    if (pricing.isFree) {
+                      void handleEnrollFree();
+                    } else {
+                      setShowCheckout(true);
+                    }
+                  }}
+                  className="rounded-lg bg-accent px-3.5 py-1.5 text-xs font-bold text-accent-ink hover:bg-accent-hover shrink-0"
+                >
+                  {pricing.isFree
+                    ? enrollingFree
+                      ? 'Enrolling...'
+                      : 'Enroll Free'
+                    : `Buy Now · ${formatInr(pricing.payableInr)}`}
+                </button>
+              )}
+            </div>
+          )}
+
           <SubjectCardsSection
             subjects={subjects}
             units={units}
@@ -494,8 +613,32 @@ export function CourseDetailPage() {
             heading="Subjects"
             emptyTitle="No subjects assigned to this course yet"
             emptyDescription="Assign subjects or link shared Uttarakhand/General subjects to this course from Admin Workspace → Subject Management."
+            isCourseLocked={false}
+            lockedSubjectKeys={lockedSubjectKeys}
+            onLockedClick={() => {
+              if (isRevoked) return;
+              if (pricing?.isFree) {
+                void handleEnrollFree();
+              } else {
+                setShowCheckout(true);
+              }
+            }}
           />
         </div>
+      )}
+
+      {showCheckout && course && pricing && (
+        <CourseCheckoutModal
+          course={{ id: course.id, title: course.title, summary: course.summary }}
+          pricing={pricing}
+          onClose={() => setShowCheckout(false)}
+          onSuccess={() => {
+            setShowCheckout(false);
+            setIsEnrolled(true);
+            setSuccessMsg(`Payment verified! Access unlocked for "${course.title}".`);
+            void loadDetail();
+          }}
+        />
       )}
     </AppShell>
   );

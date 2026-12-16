@@ -8,6 +8,7 @@ import {
   SyllabusStagePayload,
 } from '../data/uttarakhandGovtJobsCatalog';
 import { discoverPrimaryUkpcsCourse } from './courseRelationshipRepair';
+import { getDefaultCoursePricing, isPrimaryUkpcsCourse } from './coursePricing';
 import {
   CANONICAL_SUBJECT_DEFINITIONS,
   normalizeTextKey,
@@ -73,17 +74,7 @@ export interface ResolvedCourseMeta {
   syllabusSourceUrl: string;
 }
 
-export function isPrimaryUkpcsCourse(course: Course, exam?: Examination): boolean {
-  const title = (course.title || '').toLowerCase();
-  const slug = (course.slug || '').toLowerCase();
-  const id = (course.id || '').toLowerCase();
-  if (slug === 'ukpcs' || id === 'ukpcs' || id.includes('ukpcs')) return true;
-  if (title.includes('ukpcs') || title.includes('upper subordinate')) return true;
-  if (exam?.category === 'UKPSC' && (title.includes('pcs') && !title.includes('lower'))) {
-    return true;
-  }
-  return false;
-}
+export { isPrimaryUkpcsCourse };
 
 export function inferCourseCatalogueMetadata(
   course: Course,
@@ -311,12 +302,15 @@ export function buildGovtJobsCatalogSyncPlan(params: {
     if (courseTemplate.isPrimaryUkpcsAlias && primaryUkpcsCourse) {
       resolvedCourseIdBySeedId.set(courseTemplate.id, primaryUkpcsCourse.id);
 
+      const primaryDefaults = getDefaultCoursePricing(primaryUkpcsCourse);
       const needsPrimaryPatch =
         !primaryUkpcsCourse.catalogueCategory ||
         !primaryUkpcsCourse.verificationStatus ||
         hasOldPdfReference(primaryUkpcsCourse.syllabusNotificationNo) ||
         hasOldPdfReference(primaryUkpcsCourse.syllabusSourceUrl) ||
-        !primaryUkpcsCourse.syllabusVerifiedAt;
+        !primaryUkpcsCourse.syllabusVerifiedAt ||
+        typeof primaryUkpcsCourse.isFree !== 'boolean' ||
+        typeof primaryUkpcsCourse.priceInr !== 'number';
 
       if (needsPrimaryPatch) {
         updatedCoursesMetadataCount += 1;
@@ -368,6 +362,18 @@ export function buildGovtJobsCatalogSyncPlan(params: {
                     primaryUkpcsCourse.syllabusVerifiedAt ?? courseTemplate.syllabusVerifiedAt,
                 }
               : {}),
+            isFree:
+              typeof primaryUkpcsCourse.isFree === 'boolean'
+                ? primaryUkpcsCourse.isFree
+                : primaryDefaults.isFree,
+            priceInr:
+              typeof primaryUkpcsCourse.priceInr === 'number'
+                ? primaryUkpcsCourse.priceInr
+                : primaryDefaults.priceInr,
+            ...(typeof primaryUkpcsCourse.discountedPriceInr === 'number'
+              ? { discountedPriceInr: primaryUkpcsCourse.discountedPriceInr }
+              : {}),
+            currency: primaryUkpcsCourse.currency ?? 'INR',
             isPublished: primaryUkpcsCourse.isPublished,
             sortOrder: primaryUkpcsCourse.sortOrder,
             createdBy: primaryUkpcsCourse.createdBy || adminUid,
@@ -395,6 +401,13 @@ export function buildGovtJobsCatalogSyncPlan(params: {
           ? courseTemplate.summary
           : existing.summary ?? courseTemplate.summary;
 
+      const templatePricing = getDefaultCoursePricing({
+        id: existing.id,
+        slug: existing.slug,
+        title: expectedTitle,
+        catalogueCategory: existing.catalogueCategory ?? courseTemplate.catalogueCategory,
+      });
+
       const needsExistingMetaSync =
         existing.verificationStatus !== courseTemplate.verificationStatus ||
         expectedTitle !== existing.title ||
@@ -408,7 +421,9 @@ export function buildGovtJobsCatalogSyncPlan(params: {
         (existing.syllabusSourceUrl || '') !== courseTemplate.syllabusSourceUrl ||
         (existing.syllabusVerifiedAt || '') !== (courseTemplate.syllabusVerifiedAt || '') ||
         (existing.activeSyllabusVersionId || '') !==
-          (courseTemplate.syllabusVersion?.id || '');
+          (courseTemplate.syllabusVersion?.id || '') ||
+        typeof existing.isFree !== 'boolean' ||
+        typeof existing.priceInr !== 'number';
 
       if (needsExistingMetaSync) {
         updatedCoursesMetadataCount += 1;
@@ -473,6 +488,16 @@ export function buildGovtJobsCatalogSyncPlan(params: {
             ...(courseTemplate.syllabusVersion
               ? { activeSyllabusVersionId: courseTemplate.syllabusVersion.id }
               : {}),
+            isFree:
+              typeof existing.isFree === 'boolean' ? existing.isFree : templatePricing.isFree,
+            priceInr:
+              typeof existing.priceInr === 'number'
+                ? existing.priceInr
+                : templatePricing.priceInr,
+            ...(typeof existing.discountedPriceInr === 'number'
+              ? { discountedPriceInr: existing.discountedPriceInr }
+              : {}),
+            currency: existing.currency ?? 'INR',
             isPublished: existing.isPublished,
             sortOrder: existing.sortOrder,
             createdBy: existing.createdBy || adminUid,
@@ -488,6 +513,12 @@ export function buildGovtJobsCatalogSyncPlan(params: {
 
     resolvedCourseIdBySeedId.set(courseTemplate.id, courseTemplate.id);
     newCoursesCount += 1;
+    const newPricing = getDefaultCoursePricing({
+      id: courseTemplate.id,
+      slug: courseTemplate.slug,
+      title: courseTemplate.title,
+      catalogueCategory: courseTemplate.catalogueCategory,
+    });
 
     operations.push({
       collectionName: 'courses',
@@ -532,6 +563,9 @@ export function buildGovtJobsCatalogSyncPlan(params: {
         ...(courseTemplate.syllabusVersion
           ? { activeSyllabusVersionId: courseTemplate.syllabusVersion.id }
           : {}),
+        isFree: newPricing.isFree,
+        priceInr: newPricing.priceInr,
+        currency: 'INR',
         isPublished: true,
         sortOrder: courseTemplate.sortOrder,
         createdBy: adminUid,

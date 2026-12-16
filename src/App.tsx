@@ -7,16 +7,19 @@ import { ThemeProvider } from './context/ThemeContext';
 // Public Pages
 import { LandingPage } from './pages/public/LandingPage';
 import { LoginPage } from './pages/public/LoginPage';
+import { PublicCoursePreviewPage } from './pages/public/PublicCoursePreviewPage';
 import { RegisterPage } from './pages/public/RegisterPage';
 import { VerifyEmailPage } from './pages/public/VerifyEmailPage';
 
 // Student Pages
 import { AnnouncementsPage } from './pages/student/AnnouncementsPage';
 import { AttemptHistoryPage } from './pages/student/AttemptHistoryPage';
+import { BatchDetailsPage } from './pages/student/BatchDetailsPage';
 import { BookmarksPage } from './pages/student/BookmarksPage';
 import { CourseDetailPage } from './pages/student/CourseDetailPage';
 import { LearningProgressPage } from './pages/student/LearningProgressPage';
 import { MyCoursesPage } from './pages/student/MyCoursesPage';
+import { StudentBatchesPage } from './pages/student/StudentBatchesPage';
 import { StudentDashboardPage } from './pages/student/StudentDashboardPage';
 import { StudentProfilePage } from './pages/student/StudentProfilePage';
 import { SyllabusNavigatorPage } from './pages/student/SyllabusNavigatorPage';
@@ -29,6 +32,7 @@ import { UkpscSyllabusPage } from './pages/student/UkpscSyllabusPage';
 
 // Admin Pages
 import { AdminAnnouncementsPage } from './pages/admin/AdminAnnouncementsPage';
+import { AdminBatchManagementPage } from './pages/admin/AdminBatchManagementPage';
 import { AdminCoursesPage } from './pages/admin/AdminCoursesPage';
 import { AdminCurrentAffairsPage } from './pages/admin/AdminCurrentAffairsPage';
 import { AdminExaminationsPage } from './pages/admin/AdminExaminationsPage';
@@ -53,6 +57,8 @@ export default function App() {
             <Routes>
               {/* Public Routes */}
               <Route path="/" element={<LandingPage />} />
+              <Route path="/courses/:courseId" element={<PublicCoursePreviewPage />} />
+              <Route path="/batches/:batchId" element={<BatchDetailsPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />
@@ -60,6 +66,8 @@ export default function App() {
               {/* Student Application Routes */}
               <Route path="/student" element={<Navigate to="/student/dashboard" replace />} />
               <Route path="/student/dashboard" element={<StudentRoute><StudentDashboardPage /></StudentRoute>} />
+              <Route path="/student/batches" element={<StudentRoute><StudentBatchesPage /></StudentRoute>} />
+              <Route path="/student/batches/:batchId" element={<StudentRoute><BatchDetailsPage /></StudentRoute>} />
               <Route path="/student/courses" element={<StudentRoute><MyCoursesPage /></StudentRoute>} />
               <Route path="/student/govt-jobs" element={<StudentRoute><MyCoursesPage /></StudentRoute>} />
               <Route path="/student/catalogue" element={<Navigate to="/student/courses" replace />} />
@@ -87,6 +95,7 @@ export default function App() {
               {/* Protected Admin Workspace Routes */}
               <Route path="/admin" element={<Navigate to="/admin/overview" replace />} />
               <Route path="/admin/overview" element={<AdminRoute><AdminOverviewPage /></AdminRoute>} />
+              <Route path="/admin/batches" element={<AdminRoute><AdminBatchManagementPage /></AdminRoute>} />
               <Route path="/admin/students" element={<AdminRoute><AdminStudentsPage /></AdminRoute>} />
               <Route path="/admin/examinations" element={<AdminRoute><AdminExaminationsPage /></AdminRoute>} />
               <Route path="/admin/courses" element={<AdminRoute><AdminCoursesPage /></AdminRoute>} />

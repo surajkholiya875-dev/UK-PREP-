@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Lock } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AppShell } from '../../components/ui/AppShell';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/StateBlocks';
 import { STUDENT_NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
+import {
+  buildBatchContentAccessSummary,
+  hasContentAccess,
+} from '../../lib/batchAccess';
+import { getCourseIdsForTopic } from '../../lib/coursePricing';
 import {
   compareNaturalText,
   formatSubjectDisplayTitle,
@@ -13,9 +18,20 @@ import {
 } from '../../lib/syllabusHierarchy';
 import {
   fetchPublishedCollection,
+  fetchStudentBatchAccessData,
+  fetchStudentOwned,
   subscribePublishedCollection,
 } from '../../services/firestoreService';
-import { Chapter, Course, Subject, Topic, Unit } from '../../types/academic';
+import {
+  Batch,
+  BatchEnrollment,
+  Chapter,
+  Course,
+  Enrollment,
+  Subject,
+  Topic,
+  Unit,
+} from '../../types/academic';
 
 type TopicsPageSortOption = 'recommended' | 'az';
 
@@ -28,6 +44,9 @@ export function StudentTopicsPage() {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
+  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [batchEnrollments, setBatchEnrollments] = useState<BatchEnrollment[]>([]);
   const [sortBy, setSortBy] = useState<TopicsPageSortOption>('recommended');
 
   const load = async () => {
@@ -38,18 +57,23 @@ export function StudentTopicsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [t, u, ch, sub, crs] = await Promise.all([
+      const [t, u, ch, sub, crs, enrs, batchData] = await Promise.all([
         fetchPublishedCollection<Topic>('topics'),
         fetchPublishedCollection<Unit>('units'),
         fetchPublishedCollection<Chapter>('chapters'),
         fetchPublishedCollection<Subject>('subjects'),
         fetchPublishedCollection<Course>('courses'),
+        fetchStudentOwned<Enrollment>('enrollments', firebaseUser.uid),
+        fetchStudentBatchAccessData(firebaseUser.uid),
       ]);
       setTopics(t);
       setUnits(u);
       setChapters(ch);
       setSubjects(sub);
       setCourses(crs);
+      setEnrollments(enrs);
+      setBatches(batchData.batches);
+      setBatchEnrollments(batchData.batchEnrollments);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to load topics.');
     } finally {
@@ -73,6 +97,17 @@ export function StudentTopicsPage() {
   const chapterById = useMemo(() => new Map(chapters.map((c) => [c.id, c])), [chapters]);
   const subjectById = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
   const courseById = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
+  const batchAccess = useMemo(
+    () =>
+      buildBatchContentAccessSummary(batches, batchEnrollments, {
+        courses,
+        subjects,
+        units,
+        chapters,
+        topics,
+      }),
+    [batches, batchEnrollments, courses, subjects, units, chapters, topics]
+  );
 
   const sortedTopics = useMemo(() => {
     const getSubjectRank = (subject?: Subject) => {
@@ -195,16 +230,44 @@ export function StudentTopicsPage() {
                 Boolean(chapter?.title) &&
                 chapter!.title.trim().toLowerCase() !== topic.title.trim().toLowerCase();
 
+              const isUnlocked = hasContentAccess(
+                {
+                  courseId: topic.courseId,
+                  linkedCourseIds: topic.linkedCourseIds,
+                  subjectId: topic.subjectId,
+                  unitId: topic.unitId,
+                  chapterId: topic.chapterId,
+                  topicId: topic.id,
+                },
+                enrollments,
+                batchAccess,
+                { subjectById }
+              );
+              const fallbackCourseId = getCourseIdsForTopic(topic, subjectById)[0] || course?.id;
+              const targetHref = isUnlocked
+                ? `/student/topics/${encodeURIComponent(topic.id)}`
+                : fallbackCourseId
+                  ? `/student/courses/${encodeURIComponent(fallbackCourseId)}`
+                  : '/student/courses';
+
               return (
                 <Link
                   key={topic.id}
-                  to={`/student/topics/${encodeURIComponent(topic.id)}`}
+                  to={targetHref}
                   className="group flex items-center justify-between gap-4 p-4 transition-colors hover:bg-subtle"
                 >
                   <div className="min-w-0">
-                    <div className="text-xs text-ink-muted">
-                      {course?.title || 'Course'} · {subjectLabel}
-                      {showChapter ? ` · ${chapter!.title}` : ''}
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                      <span>
+                        {course?.title || 'Course'} · {subjectLabel}
+                        {showChapter ? ` · ${chapter!.title}` : ''}
+                      </span>
+                      {!isUnlocked && (
+                        <span className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400">
+                          <Lock className="h-2.5 w-2.5" />
+                          <span>Enroll to Unlock</span>
+                        </span>
+                      )}
                     </div>
                     <h3 className="mt-1 text-sm font-semibold text-ink transition-colors group-hover:text-amber-500">
                       {topic.title}
@@ -215,7 +278,11 @@ export function StudentTopicsPage() {
                       </p>
                     )}
                   </div>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-ink-faint transition-colors group-hover:text-amber-500" />
+                  {isUnlocked ? (
+                    <ChevronRight className="h-4 w-4 shrink-0 text-ink-faint transition-colors group-hover:text-amber-500" />
+                  ) : (
+                    <Lock className="h-4 w-4 shrink-0 text-amber-400" />
+                  )}
                 </Link>
               );
             })}
